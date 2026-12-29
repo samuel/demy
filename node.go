@@ -266,6 +266,9 @@ func (n *vstackNode) layout(bounds nodeRect) {
 		case *weightedNode:
 			childH = unitH * v.weight
 			fillCrossAxis = true
+		case *dividerNode:
+			childH = n.m.sizes[i].h
+			fillCrossAxis = true
 		default:
 			childH = n.m.sizes[i].h
 			childW = n.m.sizes[i].w
@@ -497,6 +500,9 @@ func (n *zstackNode) layout(bounds nodeRect) {
 	n.bounds = bounds
 	for i, child := range n.children {
 		s := n.m.sizes[i]
+		if _, ok := child.(*dividerNode); ok {
+			s.w = bounds.w
+		}
 		// Horizontal: align%3 → 0=leading, 1=center, 2=trailing
 		var cx float64
 		switch int(n.align) % 3 {
@@ -713,17 +719,25 @@ type dividerNode struct {
 	bounds       nodeRect
 }
 
+// thickness returns the rule's thickness in logical pixels.
+func (n *dividerNode) thickness() float64 {
+	if n.size == 0 {
+		return 1
+	}
+	return n.size
+}
+
+// measure returns the length on a bounded axis only: a divider spans its
+// container but doesn't make the container larger.
 func (n *dividerNode) measure(mctx *measureCtx) nodeSize {
-	sz := n.size
-	if sz == 0 {
-		sz = 1
+	if !n.isHorizontal {
+		// A vertical divider stretches to the stack's height in layout.
+		return nodeSize{w: n.thickness()}
 	}
-	if n.isHorizontal {
-		return nodeSize{w: mctx.availW, h: sz}
+	if isUnbounded(mctx.availW) {
+		return nodeSize{h: n.thickness()}
 	}
-	// A vertical divider stretches to the stack's height in layout, so it
-	// contributes no height of its own.
-	return nodeSize{w: sz}
+	return nodeSize{w: mctx.availW, h: n.thickness()}
 }
 
 func (n *dividerNode) layout(bounds nodeRect) { n.bounds = bounds }
@@ -733,22 +747,15 @@ func (n *dividerNode) draw(dctx *drawCtx) {
 	if col == nil {
 		col = dctx.roles.Muted
 	}
-	if col == nil {
-		col = dctx.roles.Foreground
-	}
-	if col == nil {
-		col = Black
-	}
-	var xPx, yPx float64
+	// Containers other than stacks assign their whole area.
+	x, y, w, h := n.bounds.x, n.bounds.y, n.bounds.w, n.bounds.h
 	if n.isHorizontal {
-		xPx = n.bounds.x
-		yPx = math.Round(n.bounds.y)
+		y, h = math.Round(y), min(h, n.thickness())
 	} else {
-		xPx = math.Round(n.bounds.x)
-		yPx = n.bounds.y
+		x, w = math.Round(x), min(w, n.thickness())
 	}
 	s := dctx.scale
-	dctx.p.fillRect(xPx*s, yPx*s, n.bounds.w*s, n.bounds.h*s, 0, col)
+	dctx.p.fillRect(x*s, y*s, w*s, h*s, 0, col)
 }
 
 // --- textNode ---
@@ -770,7 +777,6 @@ func (n *textNode) measure(mctx *measureCtx) nodeSize {
 func (n *textNode) measureUncached(mctx *measureCtx) nodeSize {
 	ff := mctx.fonts[n.style.Font]
 	if ff.isBitmap() {
-		n.lay = textLayout{}
 		return n.measureBitmap(mctx, ff)
 	}
 	// Points to logical pixels.
@@ -805,12 +811,10 @@ func bitmapUnit(scale float64) float64 {
 	return float64(bitmapIntScale(scale)) / scale
 }
 
-// measureBitmap measures text in a bitmap font.
+// measureBitmap lays out text in a bitmap font, keeping the lines in n.lay for
+// draw.
 func (n *textNode) measureBitmap(mctx *measureCtx, ff *FontFamily) nodeSize {
 	bf := ff.bitmapVariant(n.style.Weight)
-	if bf == nil {
-		return nodeSize{}
-	}
 	unit := bitmapUnit(mctx.scale)
 	maxW := mctx.availW
 	if !isUnbounded(maxW) {
@@ -823,30 +827,28 @@ func (n *textNode) measureBitmap(mctx *measureCtx, ff *FontFamily) nodeSize {
 			widest = w
 		}
 	}
-	return nodeSize{
-		w: float64(widest) * unit,
-		h: float64(len(lines)) * bitmapLineHeight(bf, n.style) * unit,
+	n.lay = textLayout{
+		bitmapLines: lines,
+		width:       float64(widest) * unit,
+		height:      float64(len(lines)) * bitmapLineHeight(bf, n.style) * unit,
 	}
+	return nodeSize{w: n.lay.width, h: n.lay.height}
 }
 
 // drawBitmap collects glyph blits for text in a bitmap font. Blits are applied
 // after quantization so the text is never antialiased or dithered.
 func (n *textNode) drawBitmap(dctx *drawCtx, ff *FontFamily) {
 	bf := ff.bitmapVariant(n.style.Weight)
-	if bf == nil {
-		return
-	}
 	col := opaqueRGBA(n.style.Color)
 
 	iscale := bitmapIntScale(dctx.scale)
-	lines := layoutBitmapText(bf, n.text, n.bounds.w/bitmapUnit(dctx.scale), n.style)
 
 	baseXp := n.bounds.x * dctx.scale
 	baseYp := n.bounds.y * dctx.scale
 	boundsWp := n.bounds.w * dctx.scale
 	lineStepP := bitmapLineHeight(bf, n.style) * float64(iscale)
 
-	for li, runes := range lines {
+	for li, runes := range n.lay.bitmapLines {
 		lineWp := float64(bmpLineWidth(bf, runes) * iscale)
 		var startXp float64
 		switch n.style.Align {
@@ -887,12 +889,16 @@ func bitmapLineHeight(bf *bitmapFont, s Style) float64 {
 
 // layoutBitmapText splits text into lines, honoring line breaks, MaxLines, and
 // ellipsis overflow. When maxW (in font pixels) is a finite positive width,
-// words wrap greedily and words wider than maxW are broken between runes.
+// words wrap greedily and words wider than maxW are broken between runes. Tabs
+// are laid out as spaces.
 func layoutBitmapText(bf *bitmapFont, text string, maxW float64, style Style) [][]rune {
 	text = strings.ReplaceAll(text, "\r\n", "\n")
 	text = strings.ReplaceAll(text, "\r", "\n")
+	text = strings.ReplaceAll(text, "\t", " ")
 	wrap := maxW > 0 && !isUnbounded(maxW)
-	limit := int(math.Floor(maxW))
+	// The tolerance absorbs rounding from converting a measured width to
+	// logical pixels and back.
+	limit := int(math.Floor(maxW + 1e-6))
 	var lines [][]rune
 	for para := range strings.SplitSeq(text, "\n") {
 		if !wrap {
@@ -902,6 +908,7 @@ func layoutBitmapText(bf *bitmapFont, text string, maxW float64, style Style) []
 		var cur []rune
 		curW := 0
 		space := bf.spaceAdvance
+		firstLine, firstWord := true, true
 		for word := range strings.SplitSeq(para, " ") {
 			wr := []rune(word)
 			ww := bmpLineWidth(bf, wr)
@@ -909,17 +916,21 @@ func layoutBitmapText(bf *bitmapFont, text string, maxW float64, style Style) []
 				lines = append(lines, cur)
 				cur = nil
 				curW = 0
+				firstLine = false
 			}
-			if len(cur) > 0 {
+			// A space at a wrap is dropped; leading spaces are kept.
+			if len(cur) > 0 || firstLine && !firstWord {
 				cur = append(cur, ' ')
 				curW += space
 			}
+			firstWord = false
 			for _, r := range wr {
 				adv := bmpRuneAdvance(bf, r)
 				if len(cur) > 0 && curW+adv > limit {
 					lines = append(lines, cur)
 					cur = nil
 					curW = 0
+					firstLine = false
 				}
 				cur = append(cur, r)
 				curW += adv
@@ -1031,69 +1042,52 @@ func (n *imageNode) draw(dctx *drawCtx) {
 	}
 	sc := dctx.scale
 	x, y, w, h := n.bounds.x*sc, n.bounds.y*sc, n.bounds.w*sc, n.bounds.h*sc
-	img := n.img
-	ib := img.Bounds()
-	iw, ih := float64(ib.Dx()), float64(ib.Dy())
-	xres, yres := iw/w, ih/h // source pixels per destination pixel
+	iw, ih := float64(n.img.Bounds().Dx()), float64(n.img.Bounds().Dy())
 	switch n.scale {
 	case ImageFill:
-		// Crop the source to the destination's aspect ratio, centered.
-		crop := ib
-		if xres < yres {
-			dy := int((ih-h*xres)/2 + 0.5)
-			crop.Min.Y += dy
-			crop.Max.Y -= dy
-		} else {
-			dx := int((iw-w*yres)/2 + 0.5)
-			crop.Min.X += dx
-			crop.Max.X -= dx
+		// Cover the bounds, centered, and clip the excess.
+		clip := image.Rect(
+			int(math.Round(x)),
+			int(math.Round(y)),
+			int(math.Round(x+w)),
+			int(math.Round(y+h)),
+		).Intersect(dctx.clip)
+		if clip.Empty() {
+			return
 		}
-		si, ok := img.(subImager)
-		if !ok {
-			si = imageView{img, ib}
+		scale := math.Max(w/iw, h/ih)
+		dx, dy := (iw*scale-w)/2, (ih*scale-h)/2
+		if scale == 1 {
+			// Whole-pixel offsets let an unscaled image be copied exactly.
+			dx, dy = math.Floor(dx), math.Floor(dy)
 		}
-		img = si.SubImage(crop)
+		n.drawTo(dctx, dctx.p.sub(clip), clip, x-dx, y-dy, iw*scale, ih*scale)
+		return
 	case ImageStretch:
 	default: // ImageFit
 		// Letterbox within the bounds, centered.
-		if xres < yres {
-			dx := (w - iw/yres) / 2
-			x += dx
-			w -= 2 * dx
-		} else {
-			dy := (h - ih/xres) / 2
-			y += dy
-			h -= 2 * dy
-		}
+		scale := math.Min(w/iw, h/ih)
+		x += (w - iw*scale) / 2
+		y += (h - ih*scale) / 2
+		w, h = iw*scale, ih*scale
 	}
+	n.drawTo(dctx, dctx.p, dctx.clip, x, y, w, h)
+}
+
+// drawTo draws the whole image scaled to (x, y, w, h) with p, whose bounds are
+// clip, dithering it if requested.
+func (n *imageNode) drawTo(dctx *drawCtx, p *painter, clip image.Rectangle, x, y, w, h float64) {
 	if n.dither == NoDithering || dctx.quant == nil {
-		dctx.p.drawImage(img, x, y, w, h)
+		p.drawImage(n.img, x, y, w, h)
 		return
 	}
-	n.drawDithered(dctx, img, x, y, w, h)
-}
-
-type subImager interface {
-	SubImage(image.Rectangle) image.Image
-}
-
-// imageView adds SubImage to an image that lacks it. A sub-image is a view of
-// the same pixels, so nothing is copied.
-type imageView struct {
-	image.Image
-	r image.Rectangle
-}
-
-func (v imageView) Bounds() image.Rectangle { return v.r }
-
-func (v imageView) SubImage(r image.Rectangle) image.Image {
-	return imageView{v.Image, r.Intersect(v.r)}
+	n.drawDithered(dctx, p, clip, x, y, w, h)
 }
 
 // drawDithered draws the image alone onto a scratch image on whole physical
 // pixels, dithers it to the output palette, and draws the result 1:1.
 // Dithering in the draw pass leaves content drawn over the image untouched.
-func (n *imageNode) drawDithered(dctx *drawCtx, img image.Image, x, y, w, h float64) {
+func (n *imageNode) drawDithered(dctx *drawCtx, p *painter, clip image.Rectangle, x, y, w, h float64) {
 	// Limiting the scratch image to the visible region bounds its allocation
 	// by the root canvas regardless of the node's own size.
 	px := image.Rect(
@@ -1101,12 +1095,12 @@ func (n *imageNode) drawDithered(dctx *drawCtx, img image.Image, x, y, w, h floa
 		int(math.Floor(y)),
 		int(math.Ceil(x+w)),
 		int(math.Ceil(y+h)),
-	).Intersect(dctx.clip)
+	).Intersect(clip)
 	if px.Empty() {
 		return
 	}
 	scratch := image.NewRGBA(px)
-	newPainter(scratch, dctx.rs).drawImage(img, x, y, w, h)
+	newPainter(scratch, dctx.rs).drawImage(n.img, x, y, w, h)
 
 	// Dither only the area the image covers, not letterboxing around it.
 	area := image.Rect(
@@ -1116,7 +1110,7 @@ func (n *imageNode) drawDithered(dctx *drawCtx, img image.Image, x, y, w, h floa
 		int(math.Round(y+h)),
 	).Intersect(px)
 	dctx.quant.ditherRGBA(scratch, area, n.dither)
-	dctx.p.drawImage(scratch, float64(px.Min.X), float64(px.Min.Y), float64(px.Dx()), float64(px.Dy()))
+	p.drawImage(scratch, float64(px.Min.X), float64(px.Min.Y), float64(px.Dx()), float64(px.Dy()))
 }
 
 // --- barcodeNode ---
@@ -1464,6 +1458,7 @@ type builder struct {
 	nodes     int // all nodes, bounded by maxNodes
 	clipped   int // Frames and Boxes with Clip, bounded by maxClippedNodes
 	barcodes  int // bounded by maxBarcodes
+	gridCells int // Grid tracks and cells, bounded by maxGridCells
 	textBytes int // bounded by maxTreeTextBytes
 }
 
@@ -1474,6 +1469,20 @@ func count(counter *int, limit int, what string) error {
 		return fmt.Errorf("demy: node tree has more than %d %s, counting each use of a shared node", limit, what)
 	}
 	return nil
+}
+
+// countGrid adds rows and cols tracks, and the cells they form, to the grid
+// budget. Cells are allocated for every track pair, whether or not they have a
+// child.
+func (b *builder) countGrid(rows, cols int) error {
+	// Checking the track counts first keeps the product from overflowing.
+	if rows <= maxGridCells && cols <= maxGridCells {
+		b.gridCells += rows + cols + rows*cols
+		if b.gridCells <= maxGridCells {
+			return nil
+		}
+	}
+	return fmt.Errorf("demy: Grids have more than %d tracks and cells in total, counting each use of a shared node", maxGridCells)
 }
 
 // build converts n. parentDir is the layout direction of the enclosing
@@ -1545,11 +1554,13 @@ func (b *builder) build(n Node, parentDir layoutDir, depth int) (node, error) {
 		if err != nil {
 			return nil, err
 		}
-		bc := v.BorderColor
-		bg := v.Background
-		if cfg != nil {
-			bc = resolveColor(bc, cfg.Roles)
-			bg = resolveColor(bg, cfg.Roles)
+		bc, err := resolveColor(v.BorderColor, cfg.Roles)
+		if err != nil {
+			return nil, err
+		}
+		bg, err := resolveColor(v.Background, cfg.Roles)
+		if err != nil {
+			return nil, err
 		}
 		return &boxNode{
 			padding:      v.Padding,
@@ -1604,9 +1615,9 @@ func (b *builder) build(n Node, parentDir layoutDir, depth int) (node, error) {
 		if err := checkDims("Divider", dim{"size", v.Size}); err != nil {
 			return nil, err
 		}
-		clr := v.Color
-		if cfg != nil {
-			clr = resolveColor(clr, cfg.Roles)
+		clr, err := resolveColor(v.Color, cfg.Roles)
+		if err != nil {
+			return nil, err
 		}
 		return &dividerNode{isHorizontal: parentDir == dirVertical, color: clr, size: v.Size}, nil
 	case *TextNode:
@@ -1634,15 +1645,14 @@ func (b *builder) build(n Node, parentDir layoutDir, depth int) (node, error) {
 		if err := checkTextFont(style, cfg); err != nil {
 			return nil, err
 		}
-		if cfg != nil {
-			style.Color = resolveColor(style.Color, cfg.Roles)
-			if style.Color == nil {
-				style.Color = cfg.Roles.Foreground
-			}
+		clr, err := resolveColor(style.Color, cfg.Roles)
+		if err != nil {
+			return nil, err
 		}
-		if style.Color == nil {
-			style.Color = Black
+		if clr == nil {
+			clr = cfg.Roles.Foreground
 		}
+		style.Color = clr
 		text, err := b.text(v.Text)
 		if err != nil {
 			return nil, err
@@ -1685,6 +1695,15 @@ func (b *builder) build(n Node, parentDir layoutDir, depth int) (node, error) {
 		if len(v.Columns) == 0 {
 			return nil, errors.New("demy: Grid has no columns")
 		}
+		if len(v.Rows) > 0 {
+			// Implied rows are counted once the number of children is known.
+			if err := b.countGrid(len(v.Rows), len(v.Columns)); err != nil {
+				return nil, err
+			}
+		}
+		if len(v.Columns) > maxGridCells {
+			return nil, b.countGrid(0, len(v.Columns))
+		}
 		if err := checkTracks("column", v.Columns); err != nil {
 			return nil, err
 		}
@@ -1712,10 +1731,12 @@ func (b *builder) build(n Node, parentDir layoutDir, depth int) (node, error) {
 			if cells := len(v.Rows) * len(v.Columns); len(children) > cells {
 				children = children[:cells]
 			}
+		} else if err := b.countGrid((len(children)+len(v.Columns)-1)/len(v.Columns), len(v.Columns)); err != nil {
+			return nil, err
 		}
 		return &gridNode{
-			columns:  v.Columns,
-			rows:     v.Rows,
+			columns:  normalizeTracks(v.Columns),
+			rows:     normalizeTracks(v.Rows),
 			rowGap:   v.RowGap,
 			colGap:   v.ColGap,
 			padding:  v.Padding,
@@ -1821,6 +1842,10 @@ const maxNodeDepth = 1000
 // unbounded amount of layout work.
 const maxNodes = 1 << 14
 
+// maxGridCells bounds the tracks and cells of all Grids in a tree. It leaves
+// room for the cells of any Grid within maxNodes whose rows are implied.
+const maxGridCells = 1 << 15
+
 // maxClippedNodes bounds Frames and Boxes with Clip, each of which rasterizes
 // and composites a sub-canvas up to the size of the whole canvas.
 const maxClippedNodes = 128
@@ -1859,6 +1884,22 @@ func checkTracks(kind string, tracks []GridTrack) error {
 		}
 	}
 	return nil
+}
+
+// normalizeTracks returns tracks with Fr weights of 0 replaced by 1, as for
+// Spacer and Weighted.
+func normalizeTracks(tracks []GridTrack) []GridTrack {
+	zeroFr := func(t GridTrack) bool { return t.kind == gridTrackFr && t.weight == 0 }
+	if !slices.ContainsFunc(tracks, zeroFr) {
+		return tracks
+	}
+	tracks = slices.Clone(tracks)
+	for i, t := range tracks {
+		if zeroFr(t) {
+			tracks[i].weight = 1
+		}
+	}
+	return tracks
 }
 
 // isNilNode reports whether n is nil or a typed nil pointer.

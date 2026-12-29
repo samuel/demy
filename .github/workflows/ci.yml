@@ -61,6 +61,8 @@ jobs:
             target: FuzzRoundTrip
           - pkg: ./scene/xmlscene
             target: FuzzRoundTripJSON
+          - pkg: ./scene/xmlscene
+            target: FuzzPrintfBound
           - pkg: ./internal/codec
             target: FuzzColor
           - pkg: ./internal/codec

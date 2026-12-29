@@ -3,6 +3,36 @@
 All notable changes to demy are listed here. Until v1.0.0, minor releases may include breaking
 changes; they are called out under each release.
 
+## Unreleased
+
+Limits for untrusted input:
+
+- Grids in a tree may have at most 32768 tracks and cells in total. A small scene with many
+  rows and columns could exhaust memory.
+- Strings built by XML template functions are limited to 4 MiB each and 32 MiB per execution.
+  A short template could exhaust memory without printing anything.
+
+Fixed:
+
+- `Divider` draws a rule, not a filled block, in `Box`, `Frame`, `Grid` cells, and `Weighted`,
+  and as the root. A stack containing one no longer takes the full width of an enclosing
+  `HStack`.
+- `ImageFill` draws images whose crop is less than one source pixel, and no longer distorts
+  small images by cropping to whole source pixels.
+- Bitmap text that fits no longer wraps at fractional scales, tabs draw as spaces, a leading
+  space is kept when wrapping, and a missing style uses the closest loaded one.
+- Palette colors that are close together map to themselves.
+- Nil `Config.Roles` have consistent defaults: black foreground, white background, and
+  foreground for accent and muted. Unknown role names are errors.
+- Text shaping no longer depends on the host's locale.
+- `GridFr(0)`, and `fr` tracks with no weight in scenes, have weight 1 instead of no width.
+- `jsonscene` rejects fields that don't apply to a node's type or track's kind instead of
+  ignoring them.
+- Starlark `Load` and `Render` errors match the context's error with `errors.Is` after a
+  timeout or cancellation.
+- Starlark style globals no longer replace names such as `None`, and `H1` always refers to a
+  style named `H1` when both it and `h1` exist.
+
 ## v0.3.0 — 2026-10-01
 
 First public release. demy renders declarative layouts to images for e-ink and other displays

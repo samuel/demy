@@ -196,6 +196,10 @@ const MaxDimension = 1 << 15
 // demy applies when rendering, so oversized input fails while decoding.
 const MaxNodes = 1 << 14
 
+// MaxGridCells bounds the tracks in one dimension of a decoded grid, matching
+// the limit demy applies to tracks and cells when rendering.
+const MaxGridCells = 1 << 15
+
 // Grid track kinds.
 const (
 	TrackAuto  = "auto"
@@ -215,9 +219,15 @@ func TrackKind(t demy.GridTrack) string {
 	}
 }
 
-// ParseTrack builds a track of the named kind. size applies to fixed tracks
-// and weight to fr tracks.
+// ParseTrack builds a track of the named kind. size is only allowed for fixed
+// tracks and weight for fr tracks.
 func ParseTrack(kind string, size, weight float64) (demy.GridTrack, error) {
+	if size != 0 && kind != TrackFixed {
+		return demy.GridTrack{}, fmt.Errorf("grid track %q does not take a size", kind)
+	}
+	if weight != 0 && kind != TrackFr {
+		return demy.GridTrack{}, fmt.Errorf("grid track %q does not take a weight", kind)
+	}
 	switch kind {
 	case TrackAuto:
 		return demy.GridAuto(), nil

@@ -1,6 +1,7 @@
 package demy
 
 import (
+	"maps"
 	"math"
 	"runtime"
 	"slices"
@@ -15,14 +16,15 @@ import (
 	"golang.org/x/image/math/fixed"
 )
 
-// textLayout is vector text shaped by a measurement, which draw reuses so
-// text is shaped once and drawn with the lines it was measured with. Sizes
-// are in logical pixels.
+// textLayout is text laid out by a measurement, which draw reuses so text is
+// laid out once and drawn with the lines it was measured with. Sizes are in
+// logical pixels.
 type textLayout struct {
-	lines  []textLine
-	face   faceStyle
-	width  float64 // widest line
-	height float64
+	lines       []textLine // vector fonts
+	face        faceStyle  // vector fonts
+	bitmapLines [][]rune   // bitmap fonts
+	width       float64    // widest line
+	height      float64
 }
 
 // textLine is one laid-out line: its glyphs in visual order, positioned
@@ -48,23 +50,17 @@ type faceStyle struct {
 	size       float64   // em size in logical pixels
 }
 
-// face picks the closest face to want, preferring matching weight, then
-// matching slant. Ties go to the lower style value so the choice is
-// deterministic.
-func (ff *FontFamily) face(want FontStyle) faceStyle {
+// closestStyle returns the style in loaded closest to want, preferring matching
+// weight, then matching slant. Ties go to the lower style value so the choice
+// is deterministic. loaded must not be empty.
+func closestStyle[T any](loaded map[FontStyle]T, want FontStyle) FontStyle {
 	want = want.normalized()
-	if f, ok := ff.faces[want]; ok {
-		return faceStyle{face: f, style: want}
+	if _, ok := loaded[want]; ok {
+		return want
 	}
-	styles := slices.Sorted(func(yield func(FontStyle) bool) {
-		for s := range ff.faces {
-			if !yield(s) {
-				return
-			}
-		}
-	})
-	best, bestDiff := styles[0], math.Inf(1)
-	for _, s := range styles {
+	var best FontStyle
+	bestDiff := math.Inf(1)
+	for _, s := range slices.Sorted(maps.Keys(loaded)) {
 		diff := math.Abs(want.fauxWeight() - s.fauxWeight())
 		if want.italic() != s.italic() {
 			diff += 0.02
@@ -73,6 +69,13 @@ func (ff *FontFamily) face(want FontStyle) faceStyle {
 			best, bestDiff = s, diff
 		}
 	}
+	return best
+}
+
+// face picks the closest face to want.
+func (ff *FontFamily) face(want FontStyle) faceStyle {
+	want = want.normalized()
+	best := closestStyle(ff.faces, want)
 	fs := faceStyle{face: ff.faces[best], style: want}
 	// Only thicken; a lighter weight is drawn with the closest face.
 	if d := want.fauxWeight() - best.fauxWeight(); d >= 0.0005 {
@@ -152,6 +155,9 @@ func lineMetrics(face *font.Face, size float64) (ascent, descent, gap float64) {
 func toFixed(v float64) fixed.Int26_6   { return fixed.Int26_6(math.Round(v * 64)) }
 func fromFixed(v fixed.Int26_6) float64 { return float64(v) / 64 }
 
+// shapingLanguage is fixed so output doesn't depend on the host's locale.
+var shapingLanguage = language.NewLanguage("en")
+
 // maxWrapWidth stands in for an unbounded width.
 const maxWrapWidth = fixed.Int26_6(math.MaxInt32 >> 1)
 
@@ -189,7 +195,7 @@ func (ff *FontFamily) layoutText(s string, st Style, size, width float64) textLa
 			Direction: di.DirectionLTR,
 			Face:      face,
 			Size:      sizeFixed,
-			Language:  language.DefaultLanguage(),
+			Language:  shapingLanguage,
 		}
 		var outs []shaping.Output
 		for _, run := range ts.seg.Split(in, singleFace{face}) {

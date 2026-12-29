@@ -6,8 +6,8 @@
 // Canvas.Render can render node trees and BDF fonts from untrusted sources.
 // It returns errors instead of panicking and enforces fixed limits: at most
 // 16384 nodes (counting each use of a shared node), 128 clipped nodes, 16
-// barcodes, 8192 bytes per Text and 65536 bytes of text per tree, 1000 levels
-// of nesting, and dimensions in [0, 32768]. BDF fonts are limited in glyph
+// barcodes, 32768 grid tracks and cells, 8192 bytes per Text and 65536 bytes of
+// text per tree, 1000 levels of nesting, and dimensions in [0, 32768]. BDF fonts are limited in glyph
 // size, metrics, and bitmap size, and the visible area of bitmap glyphs is
 // limited to 16 times the canvas. Render stops when its context is done, so
 // give untrusted renders a deadline. Memory grows with the canvas size.
@@ -43,7 +43,9 @@ var (
 	Orange    = color.RGBA{R: 255, G: 128, A: 255}
 )
 
-// Roles maps semantic color names to concrete display colors.
+// Roles maps semantic color names to concrete display colors. A nil Foreground
+// is black, a nil Background is white, and a nil Accent or Muted is the
+// foreground color. New rejects a RoleColor here.
 type Roles struct {
 	Foreground color.Color
 	Background color.Color
@@ -137,19 +139,9 @@ var errFontNotLoaded = errors.New("demy: font family is not loaded; create it wi
 // isLoaded reports whether the family was created by one of the Load functions.
 func (ff *FontFamily) isLoaded() bool { return ff.faces != nil || ff.bitmap != nil }
 
-// bitmapVariant returns the bitmap font for the requested style, falling back
-// to the Regular variant (then any variant) when the exact style is missing.
+// bitmapVariant returns the bitmap font closest to the requested style.
 func (ff *FontFamily) bitmapVariant(style FontStyle) *bitmapFont {
-	if bf, ok := ff.bitmap[style.normalized()]; ok {
-		return bf
-	}
-	if bf, ok := ff.bitmap[FontRegular]; ok {
-		return bf
-	}
-	for _, bf := range ff.bitmap {
-		return bf
-	}
-	return nil
+	return ff.bitmap[closestStyle(ff.bitmap, style)]
 }
 
 // LoadFontFile loads a TTF or OTF file as the Regular style of a new family.
@@ -507,26 +499,50 @@ type RoleColor struct {
 // from Config.Roles at render time.
 func (r RoleColor) RGBA() (uint32, uint32, uint32, uint32) { return 0, 0, 0, 0xffff }
 
-// resolveColor replaces a RoleColor with the matching concrete color from roles.
-func resolveColor(c color.Color, roles Roles) color.Color {
-	if c == nil {
-		return nil
-	}
-	rc, ok := c.(RoleColor)
-	if !ok {
-		return c
-	}
-	switch rc.Name {
+// color returns the color for a role name.
+func (r Roles) color(name string) (color.Color, error) {
+	switch name {
 	case "foreground":
-		return roles.Foreground
+		return r.Foreground, nil
 	case "background":
-		return roles.Background
+		return r.Background, nil
 	case "accent":
-		return roles.Accent
+		return r.Accent, nil
 	case "muted":
-		return roles.Muted
+		return r.Muted, nil
 	}
-	return c
+	return nil, fmt.Errorf("demy: unknown role color %q", name)
+}
+
+// withDefaults fills in nil roles and rejects ones that refer to a role.
+func (r Roles) withDefaults() (Roles, error) {
+	for _, c := range []color.Color{r.Foreground, r.Background, r.Accent, r.Muted} {
+		if rc, ok := c.(RoleColor); ok {
+			return Roles{}, fmt.Errorf("demy: Config.Roles refers to role %q; roles need concrete colors", rc.Name)
+		}
+	}
+	if r.Foreground == nil {
+		r.Foreground = Black
+	}
+	if r.Background == nil {
+		r.Background = White
+	}
+	if r.Accent == nil {
+		r.Accent = r.Foreground
+	}
+	if r.Muted == nil {
+		r.Muted = r.Foreground
+	}
+	return r, nil
+}
+
+// resolveColor replaces a RoleColor with the matching concrete color from
+// roles. A nil color stays nil.
+func resolveColor(c color.Color, roles Roles) (color.Color, error) {
+	if rc, ok := c.(RoleColor); ok {
+		return roles.color(rc.Name)
+	}
+	return c, nil
 }
 
 // --- Exported node types ---
@@ -726,7 +742,8 @@ func GridAuto() GridTrack { return GridTrack{kind: gridTrackAuto} }
 func GridFixed(px float64) GridTrack { return GridTrack{kind: gridTrackFixed, size: px} }
 
 // GridFr returns a track that takes a share of the space left after fixed and
-// auto tracks, proportional to weight (like CSS fr units).
+// auto tracks, proportional to weight (like CSS fr units). A weight of 0 is
+// treated as 1.
 func GridFr(weight float64) GridTrack { return GridTrack{kind: gridTrackFr, weight: weight} }
 
 // GridNode lays children out in a 2D grid, filling cells row by row, left to

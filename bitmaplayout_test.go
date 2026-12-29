@@ -2,6 +2,7 @@ package demy
 
 import (
 	"math"
+	"slices"
 	"strings"
 	"testing"
 
@@ -114,5 +115,59 @@ func TestVectorTextLines(t *testing.T) {
 	lay := ff.layoutText("one two three four five", Style{MaxLines: 2}, 16, 40)
 	if len(lay.lines) != 2 {
 		t.Errorf("MaxLines 2: %d lines", len(lay.lines))
+	}
+}
+
+func TestBitmapSpaces(t *testing.T) {
+	bf := testBitmapFont(t)
+	tests := []struct {
+		text string
+		maxW float64
+		want []string
+	}{
+		{"  A", 200, []string{"  A"}},
+		{"A  A ", 200, []string{"A  A "}},
+		{"A\tA", 200, []string{"A A"}},
+		{"A\tA", unbounded, []string{"A A"}},
+		{"AAA AAA", 32, []string{"AAA", "AAA"}},
+		{"AAA  AAA", 24, []string{"AAA", "AAA"}},
+	}
+	for _, tt := range tests {
+		var got []string
+		for _, l := range layoutBitmapText(bf, tt.text, tt.maxW, Style{}) {
+			got = append(got, string(l))
+		}
+		if !slices.Equal(got, tt.want) {
+			t.Errorf("layoutBitmapText(%q, %v) = %q, want %q", tt.text, tt.maxW, got, tt.want)
+		}
+	}
+}
+
+// TestBitmapNaturalWidth checks that text laid out at its measured width stays
+// on one line at fractional scales.
+func TestBitmapNaturalWidth(t *testing.T) {
+	bf := testBitmapFont(t)
+	for _, scale := range []float64{0.7, 1.5, 1.7, 3.3} {
+		unit := bitmapUnit(scale)
+		for n := 1; n <= 200; n++ {
+			s := strings.Repeat("A", n)
+			w := float64(bmpLineWidth(bf, []rune(s))) * unit
+			if lines := layoutBitmapText(bf, s, w/unit, Style{}); len(lines) != 1 {
+				t.Errorf("scale %v: %d runes take %d lines at their own width", scale, n, len(lines))
+			}
+		}
+	}
+}
+
+func TestBitmapVariantClosest(t *testing.T) {
+	regular, bold := testBitmapFont(t), testBitmapFont(t)
+	ff := &FontFamily{bitmap: map[FontStyle]*bitmapFont{FontRegular: regular, FontBold: bold}}
+	for style, want := range map[FontStyle]*bitmapFont{
+		FontInherit: regular, FontItalic: regular, FontLight: regular,
+		FontBold: bold, FontBold | FontItalic: bold, FontBlack: bold,
+	} {
+		if got := ff.bitmapVariant(style); got != want {
+			t.Errorf("bitmapVariant(%d) is not the closest style", style)
+		}
 	}
 }

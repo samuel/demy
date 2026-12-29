@@ -29,8 +29,9 @@
 // Scenes and templates may come from untrusted sources. Unmarshal stops at the
 // nesting and node limits while decoding; limit the input size as well.
 // Template execution stops when its context is done or its output passes
-// MaxTemplateOutput. Templates can call exported methods on their data, so
-// pass untrusted templates maps, slices, and plain structs.
+// MaxTemplateOutput, and the strings it builds are limited too. Templates can
+// call exported methods on their data, so pass untrusted templates maps,
+// slices, and plain structs.
 //
 // # Physical units
 //
@@ -165,12 +166,6 @@ func ExecuteScene(ctx context.Context, tmplSrc []byte, data any, cfg demy.Config
 
 // --- templates ---
 
-const (
-	escapeFunc = "xmlscene_escape"
-	checkFunc  = "xmlscene_check"
-	rawFunc    = "raw"
-)
-
 // MaxTemplateOutput bounds the XML a template may produce, in bytes. It is
 // well above what a scene within demy's node and text limits needs.
 const MaxTemplateOutput = 1 << 22
@@ -192,38 +187,17 @@ func (w *templateWriter) Write(p []byte) (int, error) {
 	return w.buf.Write(p)
 }
 
-// rawXML marks a value that the template inserts without escaping.
-type rawXML string
-
-var templateFuncs = template.FuncMap{
-	escapeFunc: func(args ...any) string {
-		if len(args) == 1 {
-			if r, ok := args[0].(rawXML); ok {
-				return string(r)
-			}
-		}
-		var buf bytes.Buffer
-		_ = xml.EscapeText(&buf, []byte(fmt.Sprint(args...))) //nolint:errcheck // writes to a bytes.Buffer can't fail
-		return buf.String()
-	},
-	rawFunc: func(v any) rawXML { return rawXML(fmt.Sprint(v)) },
-}
-
 // Template is a parsed XML scene template. It is safe for concurrent use.
 type Template struct {
 	t *template.Template
 }
 
-// noCheck stands in for checkFunc until an execution binds it to its context.
-func noCheck() (string, error) { return "", nil }
-
 // ParseTemplate parses a text/template that produces XML. The output of every
 // template action is XML-escaped, so data can't inject markup; pipe a value to
 // raw (e.g. {{.Snippet | raw}}) to insert it unescaped.
 func ParseTemplate(src []byte) (*Template, error) {
-	t, err := template.New("scene").Funcs(templateFuncs).Funcs(template.FuncMap{
-		checkFunc: noCheck,
-	}).Parse(string(src))
+	// These functions only stand in for parsing; each execution binds its own.
+	t, err := template.New("scene").Funcs(new(templateExec).funcs()).Parse(string(src))
 	if err != nil {
 		return nil, fmt.Errorf("xmlscene: template parse: %w", err)
 	}
@@ -250,8 +224,11 @@ func MustParseTemplate(src []byte) *Template {
 // Execute executes the template and unmarshals the result with Unmarshal.
 //
 // Execution stops with an error when ctx is done or the output passes
-// MaxTemplateOutput bytes. The context is checked as output is written, on
-// each range iteration, and on each template invocation.
+// MaxTemplateOutput bytes, or when the strings built by functions such as print
+// and printf take more than MaxTemplateOutput bytes each or 8 times that in
+// total. printf calls that could pass the limit fail even if they wouldn't. The
+// context is checked as output is written, on each range iteration, and on each
+// template invocation.
 func (t *Template) Execute(ctx context.Context, data any, cfg demy.Config) (demy.Node, error) {
 	out, err := t.execute(ctx, data)
 	if err != nil {
@@ -270,16 +247,14 @@ func (t *Template) ExecuteScene(ctx context.Context, data any, cfg demy.Config) 
 	return UnmarshalScene(out, cfg)
 }
 
-// execute runs a clone of the template with checkFunc bound to ctx. Clones
-// share the parsed trees, so concurrent executions don't interfere.
+// execute runs a clone of the template with its own templateExec. Clones share
+// the parsed trees, so concurrent executions don't interfere.
 func (t *Template) execute(ctx context.Context, data any) ([]byte, error) {
 	c, err := t.t.Clone()
 	if err != nil {
 		return nil, fmt.Errorf("xmlscene: template clone: %w", err)
 	}
-	c.Funcs(template.FuncMap{
-		checkFunc: func() (string, error) { return "", ctx.Err() },
-	})
+	c.Funcs((&templateExec{ctx: ctx}).funcs())
 	w := &templateWriter{ctx: ctx}
 	if err := c.Execute(w, data); err != nil {
 		return nil, fmt.Errorf("xmlscene: template execute: %w", err)
@@ -1061,6 +1036,9 @@ func (u *unmarshalCtx) tracks(start xml.StartElement) ([]demy.GridTrack, error) 
 		}
 		if err != nil {
 			return fmt.Errorf("<%s>: %w", kind, err)
+		}
+		if len(tracks) >= codec.MaxGridCells {
+			return fmt.Errorf("<%s>: more than %d tracks", parent, codec.MaxGridCells)
 		}
 		tracks = append(tracks, track)
 		return u.contents(kind, nil, nil)

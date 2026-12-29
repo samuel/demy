@@ -226,8 +226,7 @@ func (p *painter) drawImage(src image.Image, x, y, w, h float64) {
 		return
 	}
 	// aff3 maps source pixels to the destination; it accepts the absolute
-	// coordinates of images whose bounds don't start at (0,0), such as
-	// cover-cropped SubImages.
+	// coordinates of images whose bounds don't start at (0,0).
 	aff3 := f64.Aff3{
 		sx, 0, x - sx*float64(sb.Min.X),
 		0, sy, y - sy*float64(sb.Min.Y),

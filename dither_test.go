@@ -211,3 +211,15 @@ func TestQuantizerGrayDetection(t *testing.T) {
 		}
 	}
 }
+
+// TestPaletteCloseColors checks that palette colors in the same lookup bucket
+// map to themselves.
+func TestPaletteCloseColors(t *testing.T) {
+	pal := []color.Color{Black, color.Gray{Y: 5}, White, Red, color.RGBA{R: 250, G: 2, B: 2, A: 255}}
+	q := mustQuantizer(t, pal)
+	for i, c := range q.colors {
+		if got := q.lookup(c.R, c.G, c.B); int(got) != i {
+			t.Errorf("palette color %d %v maps to %d", i, c, got)
+		}
+	}
+}

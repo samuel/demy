@@ -2,6 +2,8 @@ package starlarkplugin_test
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"log/slog"
 	"strings"
 	"sync"
@@ -104,4 +106,52 @@ def render(d):
 		})
 	}
 	wg.Wait()
+}
+
+func TestStyleGlobalNames(t *testing.T) {
+	cfg := testCfg()
+	cfg.Styles = map[string]demy.Style{"h1": {Size: 3}, "H1": {Size: 9}, "none": {Size: 4}, "true": {Size: 4}}
+	src := `def render(d): return Text(type(None) + type(True), H1)`
+	for range 20 { // map order varies
+		n, err := run(t, &starlarkplugin.Environment{}, cfg, src, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := textOf(t, n); got != "NoneTypebool" {
+			t.Fatalf("types = %q; a style shadows None or True", got)
+		}
+		if got := n.(*demy.TextNode).Style.Size; got != 9 { //nolint:forcetypeassert // test
+			t.Fatalf("H1 size = %v, want the exact match's 9", got)
+		}
+	}
+}
+
+func TestContextErrors(t *testing.T) {
+	env := &starlarkplugin.Environment{MaxSteps: 1 << 60}
+	const loop = "for i in range(1 << 40):\n        pass\n"
+	p, err := env.LoadBytes(t.Context(), "a.star", []byte("def render(d):\n    "+loop), testCfg(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
+	defer cancel()
+	if _, err := p.Render(ctx, nil); !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "a.star:") {
+		t.Errorf("Render: err = %v, want a positioned context.DeadlineExceeded", err)
+	}
+
+	cause := errors.New("shutting down")
+	canceled, stop := context.WithCancelCause(t.Context())
+	stop(cause)
+	_, err = env.LoadBytes(canceled, "b.star", []byte("def f():\n    "+loop+"f()\ndef render(d): return Spacer()\n"), testCfg(), nil)
+	if !errors.Is(err, context.Canceled) || !errors.Is(err, cause) {
+		t.Errorf("Load: err = %v, want context.Canceled and its cause", err)
+	}
+
+	p, err = env.LoadBytes(t.Context(), "c.star", []byte("def render(d): fail('x')"), testCfg(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Render(t.Context(), nil); errors.Is(err, context.Canceled) {
+		t.Errorf("script failure matches a context error: %v", err)
+	}
 }

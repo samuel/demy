@@ -31,8 +31,9 @@
 //
 // Module execution and each Render call are limited to Environment.MaxSteps
 // Starlark execution steps (DefaultMaxSteps when zero) and are cancelled when
-// their context is done. print() output goes to Environment.Logger, truncated
-// to 4 KiB per message and 64 KiB per Load or Render.
+// their context is done; the error then matches the context's error with
+// errors.Is. print() output goes to Environment.Logger, truncated to 4 KiB per
+// message and 64 KiB per Load or Render.
 //
 // A panic in a builtin registered with AddBuiltin or AddModule fails the call
 // with an error. Numeric arguments must be in [0, 32768], and Render data may
@@ -249,6 +250,30 @@ func (e *Environment) threadConfig() threadConfig {
 	return tc
 }
 
+// contextError is an evaluation error from a script whose context is done. It
+// keeps the script's message and also matches the context's error.
+type contextError struct {
+	err error
+	ctx context.Context
+}
+
+func (e *contextError) Error() string { return e.err.Error() }
+
+func (e *contextError) Unwrap() []error {
+	return []error{e.err, e.ctx.Err(), context.Cause(e.ctx)}
+}
+
+// evalError prepares an error from running a script: it adds the script
+// position and, once ctx is done, matches the context's error, which Starlark
+// reports only as text.
+func evalError(ctx context.Context, err error) error {
+	err = withPosition(err)
+	if ctx.Err() != nil {
+		return &contextError{err: err, ctx: ctx}
+	}
+	return err
+}
+
 // newThread returns a thread limited to the step budget whose print() output
 // goes to the logger. The returned stop function must be called when execution
 // finishes; until then, ctx being done cancels the thread.
@@ -366,7 +391,7 @@ func (e *Environment) execFile(ctx context.Context, filename string, src any, cf
 	globals, err := sl.ExecFileOptions(&syntax.FileOptions{}, thread, filename, src, env)
 	stop()
 	if err != nil {
-		return nil, fmt.Errorf("starlarkplugin: load %s: %w", filename, withPosition(err))
+		return nil, fmt.Errorf("starlarkplugin: load %s: %w", filename, evalError(ctx, err))
 	}
 	if _, ok := globals["render"]; !ok {
 		return nil, fmt.Errorf("starlarkplugin: %s must define render(data)", filename)
@@ -421,7 +446,7 @@ func (p *Plugin) Render(ctx context.Context, data map[string]any) (_ demy.Node, 
 	defer stop()
 	result, err := sl.Call(thread, p.globals["render"], sl.Tuple{d}, nil)
 	if err != nil {
-		return nil, fmt.Errorf("starlarkplugin: render: %w", withPosition(err))
+		return nil, fmt.Errorf("starlarkplugin: render: %w", evalError(ctx, err))
 	}
 	nv, ok := result.(*nodeValue)
 	if !ok {
@@ -571,11 +596,16 @@ func newEnv(cfg demy.Config, loc *time.Location, now func() time.Time) sl.String
 	}
 	// Named styles are exposed as capitalized globals ("h1" → H1) when the
 	// result is an identifier that doesn't shadow a builtin; every style is
-	// also reachable with Class(name).
-	for k, v := range cfg.Styles {
-		name := capitalizeFirst(k)
-		if _, taken := d[name]; !taken && isIdent(name) {
-			d[name] = &styleValue{v}
+	// also reachable with Class(name). A style already named "H1" takes that
+	// name over "h1".
+	names := slices.Sorted(maps.Keys(cfg.Styles))
+	for _, exact := range []bool{true, false} {
+		for _, k := range names {
+			name := capitalizeFirst(k)
+			if exact != (name == k) || !isIdent(name) || d.Has(name) || sl.Universe.Has(name) {
+				continue
+			}
+			d[name] = &styleValue{cfg.Styles[k]}
 		}
 	}
 	return d

@@ -29,6 +29,13 @@ func TestUnmarshalStrict(t *testing.T) {
 		"unknown type":      `{"type":"vstak"}`,
 		"duplicate field":   `{"type":"vstack","gap":1,"gap":2}`,
 		"field case":        `{"type":"vstack","Gap":4}`,
+		"grid gap":          `{"type":"grid","gap":8,"columns":[{"kind":"auto"}]}`,
+		"text color":        `{"type":"text","text":"x","color":"red"}`,
+		"stack style":       `{"type":"vstack","style":{}}`,
+		"auto track size":   `{"type":"grid","columns":[{"kind":"auto","size":4}]}`,
+		"fr track size":     `{"type":"grid","columns":[{"kind":"fr","size":4}]}`,
+		"fixed weight":      `{"type":"grid","columns":[{"kind":"fixed","size":4,"weight":1}]}`,
+		"too many tracks":   `{"type":"grid","columns":[` + strings.Repeat(`{"kind":"auto"},`, 1<<15) + `{"kind":"auto"}]}`,
 		"invalid utf-8":     "{\"type\":\"text\",\"text\":\"\xff\"}",
 	}
 	for name, src := range tests {
@@ -135,5 +142,13 @@ func TestMarshalOptions(t *testing.T) {
 	}
 	if a, b, c := strings.Index(s, `"a"`), strings.Index(s, `"b"`), strings.Index(s, `"c"`); a >= b || b >= c {
 		t.Errorf("style keys not sorted:\n%s", s)
+	}
+}
+
+// TestAllowedFieldsZero checks that fields a type doesn't use may hold their
+// zero value.
+func TestAllowedFieldsZero(t *testing.T) {
+	if _, err := jsonscene.Unmarshal([]byte(`{"type":"spacer","gap":0,"text":"","children":[]}`)); err != nil {
+		t.Error(err)
 	}
 }

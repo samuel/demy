@@ -127,7 +127,8 @@ const (
 // New creates a Canvas for cfg. It returns an error unless the pixel dimensions
 // are in [1, 16384], the physical dimensions are finite and positive, the
 // effective scale is in [0.5, 64] (Scale 0 selects it automatically),
-// ColorMode is ColorModeDefault or a supported mode, and Config.Palette, if set
+// ColorMode is ColorModeDefault or a supported mode, Config.Roles holds no
+// RoleColor, and Config.Palette, if set
 // or required by ColorMode Paletted, has 2 to 256 opaque, concrete colors.
 func New(cfg Config) (*Canvas, error) {
 	if cfg.PixelWidth <= 0 || cfg.PixelHeight <= 0 || cfg.PixelWidth > maxPixelDimension || cfg.PixelHeight > maxPixelDimension {
@@ -149,9 +150,13 @@ func New(cfg Config) (*Canvas, error) {
 			return nil, err
 		}
 	}
+	roles, err := cfg.Roles.withDefaults()
+	if err != nil {
+		return nil, err
+	}
+	cfg.Roles = roles
 	var q *quantizer
 	if len(cfg.Palette) > 0 || cfg.ColorMode == Paletted {
-		var err error
 		if q, err = newQuantizer(cfg.Palette); err != nil {
 			return nil, err
 		}
@@ -210,11 +215,7 @@ func (c *Canvas) draw(rs *renderState, root Node, q *quantizer) (*image.RGBA, []
 	internal.layout(bounds)
 
 	img := image.NewRGBA(image.Rect(0, 0, c.cfg.PixelWidth, c.cfg.PixelHeight))
-	bg := c.cfg.Roles.Background
-	if bg == nil {
-		bg = White
-	}
-	draw.Draw(img, img.Bounds(), image.NewUniform(bg), image.Point{}, draw.Src)
+	draw.Draw(img, img.Bounds(), image.NewUniform(c.cfg.Roles.Background), image.Point{}, draw.Src)
 
 	dctx := &drawCtx{
 		rs:    rs,

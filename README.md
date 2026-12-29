@@ -95,7 +95,7 @@ directly. In a `Grid` a skipped child takes no cell, so later children move up o
 | `Frame(w, h, children...)` | constrains children to exactly w×h and clips to its bounds |
 | `Spacer()` / `Spacer(weight)` | fills remaining stack space |
 | `Weighted(weight, child)` | gives child a proportional share of remaining stack space; its cross-axis size counts toward the stack's |
-| `Divider()` | 1px rule in the muted color; orientation follows the enclosing stack, and a vertical divider spans the `HStack`'s height |
+| `Divider()` | 1px rule in the muted color; orientation follows the enclosing stack, and a vertical divider spans the `HStack`'s height; horizontal in other containers. It never widens its container |
 | `Grid(opts...)` | `Columns(...)` (required), `Rows(...)`, `Gap`, `RowGap`, `ColGap`, `Padding`, children |
 | `GridRow(children...)` | optional grouping of one row's cells; flattened by `Grid` |
 
@@ -109,12 +109,13 @@ the stack's height when it has one); wrap it in `Weighted` to fill the remaining
 Cells fill row by row, left to right. `Columns` is required; rendering a grid without columns
 is an error. Rows default to `GridAuto()`. When `Rows` is given it sets the row count: empty
 rows keep their size and children beyond the last cell are dropped (not measured or drawn).
+All grids in a tree may have at most 32768 tracks and cells in total.
 
 | Track | Meaning |
 |-------|---------|
 | `GridFixed(px)` | exact size |
 | `GridAuto()` | max content size in that column/row; an Auto column is at most an even share (with the other Auto and Fr columns) of the width left after Fixed columns |
-| `GridFr(w)` | proportional share of remaining space (like CSS `fr`); Fr rows size to content when the grid's height is unbounded, such as inside a `VStack` |
+| `GridFr(w)` | proportional share of remaining space (like CSS `fr`; weight 0 is treated as 1); Fr rows size to content when the grid's height is unbounded, such as inside a `VStack` |
 
 ```go
 demy.Grid(
@@ -228,7 +229,8 @@ demy.Text("Crisp pixels", demy.Style{Font: "pixel"})
 - `Style.Size` is ignored; glyphs render at their native size × `Scale` (nearest-neighbor).
 - Color snaps to the nearest palette color when quantizing (so red text stays red on a BWR
   panel); unquantized renders use the color as is, without blending.
-- Missing glyphs fall back to the font's `DEFAULT_CHAR`.
+- Missing glyphs fall back to the font's `DEFAULT_CHAR`. Tabs are drawn as spaces.
+- A style that isn't loaded uses the closest loaded one, without thickening or slanting.
 - Bitmap text is composited after everything else, so it always draws on top. Only `Frame`
   and `Box` with `Clip` clip it.
 - A font is rejected if a glyph's size, offsets, or advance, or the font's ascent, descent, or
@@ -248,6 +250,10 @@ cfg.Roles.Foreground, cfg.Roles.Background, cfg.Roles.Accent, cfg.Roles.Muted
 // Resolved against Config.Roles at render time (used by deserialized scenes)
 demy.RoleColor{Name: "muted"}
 ```
+
+A nil `Foreground` role is black, a nil `Background` is white, and a nil `Accent` or `Muted` is the
+foreground color. An unknown role name is a render error, and `New` rejects a `RoleColor` in
+`Config.Roles`.
 
 ## Images
 
@@ -309,7 +315,8 @@ A typical dashboard renders in about 6 ms on TRMNL Original and 30 ms on TRMNL X
 `Render` returns an error rather than panicking on invalid trees: sizes, gaps, padding, and
 weights must be finite and within `[0, 32768]`, trees may nest at most 1000 levels, and
 `GridRow` must be a direct child of `Grid`. A tree may have at most 16384 nodes, 128 clipped
-nodes (`Frame`, and `Box` with `Clip`), 16 barcodes, and 65536 bytes of text. A node used in several places counts
+nodes (`Frame`, and `Box` with `Clip`), 16 barcodes, 32768 grid tracks and cells, and 65536
+bytes of text. A node used in several places counts
 once per use, so a small tree that shares nodes can't expand into an unbounded amount of work.
 XML and JSON scenes are also limited to 1000 levels of nesting and 16384 nodes, checked while
 decoding. See [Security and untrusted input](#security-and-untrusted-input) for what else to
@@ -382,8 +389,9 @@ Colors serialize as role names (`"muted"`) or `"#rrggbb"`/`"#rrggbbaa"` (straigh
 Images serialize by key, resolved against `Config.Images`; an image with no key, a nil root,
 or an unknown role color is a marshal error. Nil children are omitted.
 
-Decoding is strict: unknown or duplicate fields, field names that differ in case, unknown
-enum names (`"align":"right"` on a stack), children on leaf nodes, more than one child in
+Decoding is strict: unknown or duplicate fields, fields that don't apply to the node's type
+(such as `gap` on a `grid`, which has `row_gap` and `col_gap`), field names that differ in case,
+unknown enum names (`"align":"right"` on a stack), children on leaf nodes, more than one child in
 `weighted`, invalid UTF-8, and trailing data are errors. Style keys are marshaled in sorted
 order.
 
@@ -433,7 +441,9 @@ text and can't inject markup. Pipe a value to `raw` (`{{.Snippet | raw}}`) to in
 
 Execution stops when `ctx` is done, checked as output is written, on each `range` iteration,
 and each time a template starts, so loops and recursion that print nothing still stop. Output
-is limited to `xmlscene.MaxTemplateOutput` (4 MiB).
+is limited to `xmlscene.MaxTemplateOutput` (4 MiB). The strings that `print`, `printf`,
+`println`, `html`, `js`, `urlquery`, and `raw` return are limited to 4 MiB each and 32 MiB per
+execution, and a `printf` whose widths or arguments could pass the limit fails.
 
 A document can also be wrapped in `<scene>` with a `<styles>` block of
 `<style name="…" font="…" size="…"/>` entries. Use `UnmarshalScene`, `ExecuteScene`, or
@@ -486,7 +496,7 @@ may share nodes between renders, so treat it as read-only.
 
 Module execution and each `Render` call are limited to `Environment.MaxSteps` Starlark
 execution steps (`DefaultMaxSteps`, 10 million, when zero) and stop when their context is
-cancelled. Neither bounds memory; see [Security and untrusted input](#security-and-untrusted-input)
+cancelled, returning an error that matches the context's error with `errors.Is`. Neither bounds memory; see [Security and untrusted input](#security-and-untrusted-input)
 before running untrusted scripts. Script `print()` output goes to `Environment.Logger` (default `slog.Default()`).
 Each message is truncated to 4 KiB, and after 64 KiB of output in one `Load` or `Render`,
 later output is dropped with a warning.
@@ -511,7 +521,7 @@ Globals:
 | Barcodes | `BarcodeTypeQR`, `ECLevelLow`, `ECLevelMedium`, `ECLevelQuartile`, `ECLevelHigh` |
 | Colors | `Foreground`, `Accent`, `Muted` (roles); `Black`, `DarkGray`, `LightGray`, `White`, `Red`, `Yellow`, `Green`, `Blue`, `Orange` |
 | Time | `now()` with `.year` `.month` `.day` `.hour` `.minute` `.second` `.weekday` (0=Sun) `.weekday_name` `.timezone` `.unix` `.format(layout)` (Go layout, e.g. `"Mon Jan 2 15:04"`) |
-| Styles | each `Config.Styles` entry, capitalized (`"h1"` → `H1`), unless the name isn't an identifier or would shadow a builtin; use `Class(name)` for those |
+| Styles | each `Config.Styles` entry, capitalized (`"h1"` → `H1`), unless the name isn't an identifier or would shadow a builtin or a Starlark name such as `None` (a style already named `H1` wins over `h1`); use `Class(name)` for those |
 
 ## Tutorial
 
@@ -548,10 +558,10 @@ which inputs can come from untrusted sources and what bounds them.
 
 | Input | Untrusted? | Bounded by |
 |-------|------------|------------|
-| Node trees (`Render`) | Yes | Node, clipped-node, barcode, text, nesting, and dimension limits (see [Rendering](#rendering)); the `Render` context |
+| Node trees (`Render`) | Yes | Node, clipped-node, barcode, grid, text, nesting, and dimension limits (see [Rendering](#rendering)); the `Render` context |
 | JSON scenes (`jsonscene`) | Yes, with an input size limit | Nesting and node limits, checked after the whole document is parsed, so cap the input size first (e.g. `http.MaxBytesReader`) |
 | XML scenes (`xmlscene`) | Yes, with an input size limit | Nesting and node limits, checked while decoding |
-| XML templates (`xmlscene.Execute`, `Template.Execute`) | Yes, with plain data | The context and `MaxTemplateOutput` (4 MiB). Templates can call exported methods on the data and its fields, so pass maps, slices, and plain structs |
+| XML templates (`xmlscene.Execute`, `Template.Execute`) | Yes, with plain data | The context, `MaxTemplateOutput` (4 MiB), and limits on the strings built by template functions. Templates can call exported methods on the data and its fields, so pass maps, slices, and plain structs |
 | BDF fonts | Yes | Glyph size, metric, and bitmap size limits; blitted glyph area per render |
 | Starlark scripts (`plugin/starlark`) | Only with memory isolation | `MaxSteps` and the context bound time, not memory |
 | `Config` (vector fonts, images, styles), template data, and builtins added with `AddBuiltin`/`AddModule` | No | These are the host's: vector fonts are parsed by go-text/typesetting without extra checks (and render only the glyphs they contain; see [Limitations](#limitations)), and builtins run with the host's privileges |
@@ -592,7 +602,7 @@ go test -run '^$' -fuzz '^FuzzRoundTrip$' -fuzztime 30s ./scene/jsonscene  # and
 ```
 
 The fuzz targets are `FuzzParseBDF` (root), `FuzzUnmarshalRender` and `FuzzRoundTrip` (both
-scene packages), `FuzzRoundTripJSON` (XML→JSON→XML, in `scene/xmlscene`), and `FuzzColor` and
+scene packages), `FuzzRoundTripJSON` (XML→JSON→XML) and `FuzzPrintfBound` (both in `scene/xmlscene`), and `FuzzColor` and
 `FuzzWeight` (`internal/codec`). Round-trip targets check that a decoded scene encodes back to
 the same tree and the same bytes. Failing fuzz inputs are uploaded as a workflow artifact; add them to the package's
 `testdata/fuzz/` to reproduce.

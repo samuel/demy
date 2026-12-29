@@ -6,7 +6,8 @@
 // or as "#rgb", "#rrggbb", or "#rrggbbaa" hex strings.
 //
 // Decoding is strict: unknown or duplicate fields, field names that differ in
-// case, unknown enum names, children on leaf nodes, nesting deeper than 1000
+// case, fields that don't apply to a node's type (unless they hold the zero
+// value), unknown enum names, children on leaf nodes, nesting deeper than 1000
 // nodes, more than 16384 nodes, invalid UTF-8, and trailing data are errors.
 // The node limits are checked after the whole document is parsed, so limit the
 // size of untrusted input before unmarshaling it.
@@ -19,6 +20,9 @@ package jsonscene
 import (
 	"encoding/json/v2"
 	"fmt"
+	"reflect"
+	"slices"
+	"strings"
 
 	"samuelks.com/demy"
 	"samuelks.com/demy/internal/codec"
@@ -319,6 +323,53 @@ func childrenFromScene(children []Node, depth int, nodes *int) ([]demy.Node, err
 	return out, nil
 }
 
+// allowedFields lists the JSON fields each node type accepts besides type.
+var allowedFields = map[string][]string{
+	"vstack":   {"gap", "padding", "align", "children"},
+	"hstack":   {"gap", "padding", "align", "children"},
+	"zstack":   {"align", "children"},
+	"box":      {"padding", "border_width", "border_color", "background", "corner_radius", "clip", "children"},
+	"frame":    {"width", "height", "children"},
+	"spacer":   {"weight"},
+	"weighted": {"weight", "children"},
+	"divider":  {"color", "size"},
+	"text":     {"text", "class", "style"},
+	"image":    {"image_key", "scale", "dither"},
+	"barcode":  {"content", "barcode_type", "ec_level"},
+	"grid":     {"padding", "row_gap", "col_gap", "columns", "rows", "children"},
+	"row":      {"children"},
+}
+
+// nodeFields holds the JSON name of each field of Node, by field index.
+var nodeFields = func() []string {
+	t := reflect.TypeFor[Node]()
+	names := make([]string, t.NumField())
+	for i := range names {
+		names[i], _, _ = strings.Cut(t.Field(i).Tag.Get("json"), ",")
+	}
+	return names
+}()
+
+// checkFields reports an error for an unknown node type or a set field that
+// the type doesn't use.
+func checkFields(sn *Node) error {
+	allowed, ok := allowedFields[sn.Type]
+	if !ok {
+		return fmt.Errorf("unknown node type %q", sn.Type)
+	}
+	v := reflect.ValueOf(sn).Elem()
+	for i, name := range nodeFields {
+		f := v.Field(i)
+		if f.IsZero() || f.Kind() == reflect.Slice && f.Len() == 0 || name == "type" {
+			continue
+		}
+		if !slices.Contains(allowed, name) {
+			return fmt.Errorf("%s: field %q is not allowed", sn.Type, name)
+		}
+	}
+	return nil
+}
+
 // sceneToNode converts sn, which is nested depth levels deep (the root is 1).
 // nodes counts the nodes converted so far.
 func sceneToNode(sn Node, depth int, nodes *int) (demy.Node, error) {
@@ -328,16 +379,11 @@ func sceneToNode(sn Node, depth int, nodes *int) (demy.Node, error) {
 	if *nodes++; *nodes > codec.MaxNodes {
 		return nil, fmt.Errorf("more than %d nodes", codec.MaxNodes)
 	}
-	var leaf bool
-	switch sn.Type {
-	case "spacer", "divider", "text", "image", "barcode":
-		leaf = true
-	}
-	if leaf && len(sn.Children) > 0 {
-		return nil, fmt.Errorf("%s: children are not allowed", sn.Type)
-	}
 	if sn.Type == "weighted" && len(sn.Children) > 1 {
 		return nil, fmt.Errorf("weighted: has %d children, want at most 1", len(sn.Children))
+	}
+	if err := checkFields(&sn); err != nil {
+		return nil, err
 	}
 	children, err := childrenFromScene(sn.Children, depth+1, nodes)
 	if err != nil {
@@ -453,6 +499,9 @@ func trackDefsFromTracks(tracks []demy.GridTrack) []GridTrackDef {
 func tracksFromDefs(defs []GridTrackDef) ([]demy.GridTrack, error) {
 	if len(defs) == 0 {
 		return nil, nil
+	}
+	if len(defs) > codec.MaxGridCells {
+		return nil, fmt.Errorf("more than %d tracks", codec.MaxGridCells)
 	}
 	tracks := make([]demy.GridTrack, len(defs))
 	for i, d := range defs {

@@ -21,6 +21,9 @@ type quantizer struct {
 	levels  []color.Gray  // luminance of each entry (gray palettes)
 	lab     [][3]float64  // OKLab of each entry (color palettes)
 	cache   []uint8       // color palettes: nearest entry per 5-bit-per-channel RGB
+	// fine holds the nearest entry for every color in a cache bucket that
+	// contains more than one palette color, by bucket; nil when there are none.
+	fine []*[fineSize]uint8
 }
 
 // newQuantizer validates pal and prepares it for quantizing. A palette needs
@@ -66,11 +69,48 @@ func newQuantizer(pal []color.Color) (*quantizer, error) {
 		}
 	}
 	// Palette colors always map to themselves.
+	inBucket := map[int]color.RGBA{}
 	for i, c := range q.colors {
-		q.cache[cacheKey(c.R, c.G, c.B)] = uint8(i)
+		key := cacheKey(c.R, c.G, c.B)
+		if first, ok := inBucket[key]; ok && first != c {
+			q.refine(key)
+		}
+		inBucket[key] = c
+		q.cache[key] = uint8(i)
 	}
 	return q, nil
 }
+
+// refine fills the fine table for the cache bucket key.
+func (q *quantizer) refine(key int) {
+	if q.fine == nil {
+		q.fine = make([]*[fineSize]uint8, len(q.cache))
+	}
+	if q.fine[key] != nil {
+		return
+	}
+	var t [fineSize]uint8
+	r, g, b := uint8(key>>10)<<3, uint8(key>>5&31)<<3, uint8(key&31)<<3
+	for i := range t {
+		t[i] = q.nearestLab(okLab(r|uint8(i>>6), g|uint8(i>>3&7), b|uint8(i&7)))
+	}
+	q.fine[key] = &t
+}
+
+// lookup returns the entry closest to an sRGB color, to the precision of
+// cache.
+func (q *quantizer) lookup(r, g, b uint8) uint8 {
+	key := cacheKey(r, g, b)
+	if q.fine != nil {
+		if t := q.fine[key]; t != nil {
+			return t[int(r&7)<<6|int(g&7)<<3|int(b&7)]
+		}
+	}
+	return q.cache[key]
+}
+
+// fineSize is the number of colors in a cache bucket.
+const fineSize = 8 * 8 * 8
 
 var errNoPalette = errors.New("demy: Paletted mode requires Config.Palette")
 
@@ -306,7 +346,7 @@ func (q *quantizer) colorIndices(src *image.RGBA, r image.Rectangle, algo Dither
 			o := out[y*w : (y+1)*w]
 			for x := range o {
 				p := row[4*x : 4*x+3 : 4*x+3]
-				o[x] = q.cache[cacheKey(p[0], p[1], p[2])]
+				o[x] = q.lookup(p[0], p[1], p[2])
 			}
 		}
 		return out
@@ -331,7 +371,7 @@ func (q *quantizer) colorIndices(src *image.RGBA, r image.Rectangle, algo Dither
 				v[ch] = min(max(float64(row[4*x+ch])+cur[3*(x+pad)+ch], -colorErrLimit), 255+colorErrLimit)
 				c[ch] = uint8(math.Round(min(max(v[ch], 0), 255)))
 			}
-			idx := q.cache[cacheKey(c[0], c[1], c[2])]
+			idx := q.lookup(c[0], c[1], c[2])
 			o[x] = idx
 			pc := q.colors[idx]
 			e := [3]float64{v[0] - float64(pc.R), v[1] - float64(pc.G), v[2] - float64(pc.B)}

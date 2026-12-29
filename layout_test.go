@@ -356,3 +356,104 @@ func TestTextAlignInLaidOutBounds(t *testing.T) {
 		}
 	}
 }
+
+// redBounds returns the bounding box of fully red pixels.
+func redBounds(img image.Image) image.Rectangle {
+	var r image.Rectangle
+	for y := range img.Bounds().Dy() {
+		for x := range img.Bounds().Dx() {
+			if rgbaAt(img, x, y) == testRed {
+				r = r.Union(image.Rect(x, y, x+1, y+1))
+			}
+		}
+	}
+	return r
+}
+
+func TestDividerBounds(t *testing.T) {
+	div := func() *demy.DividerNode { return &demy.DividerNode{Color: testRed, Size: 2} }
+	tests := map[string]struct {
+		n    demy.Node
+		want image.Rectangle
+	}{
+		"root":           {div(), image.Rect(0, 0, 60, 2)},
+		"frame":          {demy.VStack(demy.Frame(30, 30, div())), image.Rect(0, 0, 30, 2)},
+		"box":            {demy.Box(demy.Padding(5), div()), image.Rect(5, 5, 55, 7)},
+		"weighted":       {demy.VStack(demy.Weighted(1, div())), image.Rect(0, 0, 60, 2)},
+		"grid cell":      {demy.Grid(demy.Columns(demy.GridFixed(20)), demy.Rows(demy.GridFixed(20)), div()), image.Rect(0, 0, 20, 2)},
+		"hstack":         {demy.HStack(demy.Frame(10, 20), div()), image.Rect(10, 0, 12, 60)},
+		"centered":       {demy.VStack(demy.AlignCenter, demy.Frame(10, 10), div()), image.Rect(0, 10, 60, 12)},
+		"nested stack":   {demy.HStack(demy.VStack(demy.Frame(20, 10), div()), demy.Frame(10, 10)), image.Rect(0, 10, 20, 12)},
+		"nested center":  {demy.HStack(demy.VStack(demy.AlignCenter, demy.Frame(20, 10), div())), image.Rect(0, 10, 20, 12)},
+		"zstack in row":  {demy.HStack(demy.ZStack(demy.Frame(20, 10), div())), image.Rect(0, 0, 20, 2)},
+		"auto grid cell": {demy.Grid(demy.Columns(demy.GridAuto(), demy.GridAuto()), demy.VStack(demy.Frame(20, 10), div()), demy.Frame(5, 5)), image.Rect(0, 10, 20, 12)},
+	}
+	for name, tt := range tests {
+		if got := redBounds(render(t, tt.n, 60, 60, demy.RGBA, demy.Config{})); got != tt.want {
+			t.Errorf("%s: divider covers %v, want %v", name, got, tt.want)
+		}
+	}
+}
+
+func TestGridFrZeroWeight(t *testing.T) {
+	n := demy.Grid(demy.Columns(demy.GridFr(0), demy.GridFr(1)), redBox(10, 10), demy.Frame(10, 10))
+	if got, want := redBounds(render(t, n, 60, 60, demy.RGBA, demy.Config{})), image.Rect(0, 0, 30, 10); got != want {
+		t.Errorf("fr weight 0 column covers %v, want %v", got, want)
+	}
+}
+
+func TestImageFillExtremeAspect(t *testing.T) {
+	src := solid(10, 10, testRed)
+	for _, d := range []demy.Dither{demy.NoDithering, demy.FloydSteinberg} {
+		for _, size := range []image.Point{{50, 1}, {50, 4}, {50, 5}, {4, 50}, {50, 50}} {
+			n := demy.VStack(demy.Frame(float64(size.X), float64(size.Y), demy.Image(src, demy.ImageFill, d)))
+			img := render(t, n, 60, 60, demy.Paletted, demy.Config{Palette: demy.PaletteBWR})
+			if got, want := redBounds(img), (image.Rectangle{Max: size}); got != want {
+				t.Errorf("dither %v in %v: image covers %v", d, size, got)
+			}
+		}
+	}
+}
+
+// TestImageFillCopiesUnscaled checks that an image that only needs cropping is
+// copied without resampling.
+func TestImageFillCopiesUnscaled(t *testing.T) {
+	r := image.Rect(0, 0, 41, 20)
+	img := render(t, demy.VStack(demy.Frame(20, 20, demy.Image(lazyImage{r}, demy.ImageFill))), 40, 40, demy.RGBA, demy.Config{})
+	for y := range 20 {
+		for x := range 20 {
+			if got, want := rgbaAt(img, x, y), color.RGBAModel.Convert(checker(x+10, y)); got != want {
+				t.Fatalf("pixel (%d,%d) = %v, want %v", x, y, got, want)
+			}
+		}
+	}
+}
+
+func TestRoleDefaults(t *testing.T) {
+	box := func(role string) demy.Node {
+		return demy.Box(demy.Background(demy.RoleColor{Name: role}), demy.Frame(5, 5))
+	}
+	cfg := demy.Config{Roles: demy.Roles{Foreground: testRed}}
+	want := map[string]color.RGBA{"foreground": testRed, "accent": testRed, "muted": testRed, "background": {255, 255, 255, 255}}
+	for role, c := range want {
+		if got := rgbaAt(render(t, box(role), 10, 10, demy.RGBA, cfg), 2, 2); got != c {
+			t.Errorf("%s = %v, want %v", role, got, c)
+		}
+	}
+	unknown := demy.RoleColor{Name: "nope"}
+	for name, n := range map[string]demy.Node{
+		"background": demy.Box(demy.Background(unknown)),
+		"border":     demy.Box(demy.Border(1, unknown)),
+		"divider":    &demy.DividerNode{Color: unknown},
+		"text":       demy.Text("x", demy.Style{Color: unknown}),
+	} {
+		if err := renderErr(n); err == nil || !strings.Contains(err.Error(), `"nope"`) {
+			t.Errorf("%s with an unknown role: err = %v", name, err)
+		}
+	}
+	bad := textConfig(10, 10)
+	bad.Roles.Muted = demy.RoleColor{Name: "accent"}
+	if _, err := demy.New(bad); err == nil {
+		t.Error("New with a RoleColor in Roles: expected error")
+	}
+}

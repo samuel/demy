@@ -332,7 +332,7 @@ func (ff *FontFamily) drawText(p *painter, lay *textLayout, st Style, x, y, widt
 			for _, seg := range ff.outline(fs, g.id) {
 				pt := func(i int) (float32, float32) {
 					a := seg.Args[i]
-					return f32(gx + float64(a.X)*f), f32(gy - float64(a.Y)*f)
+					return float32(gx + float64(a.X)*f), float32(gy - float64(a.Y)*f)
 				}
 				switch seg.Op {
 				case opentype.SegmentOpMoveTo:

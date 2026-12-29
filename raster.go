@@ -75,15 +75,15 @@ func (p *path) roundedRect(x, y, w, h, r float64, reverse bool) {
 	r = min(r, w/2, h/2)
 	if r <= 0 {
 		if reverse {
-			p.moveTo(f32(x), f32(y))
-			p.lineTo(f32(x), f32(y+h))
-			p.lineTo(f32(x+w), f32(y+h))
-			p.lineTo(f32(x+w), f32(y))
+			p.moveTo(float32(x), float32(y))
+			p.lineTo(float32(x), float32(y+h))
+			p.lineTo(float32(x+w), float32(y+h))
+			p.lineTo(float32(x+w), float32(y))
 		} else {
-			p.moveTo(f32(x), f32(y))
-			p.lineTo(f32(x+w), f32(y))
-			p.lineTo(f32(x+w), f32(y+h))
-			p.lineTo(f32(x), f32(y+h))
+			p.moveTo(float32(x), float32(y))
+			p.lineTo(float32(x+w), float32(y))
+			p.lineTo(float32(x+w), float32(y+h))
+			p.lineTo(float32(x), float32(y+h))
 		}
 		p.close()
 		return
@@ -91,29 +91,27 @@ func (p *path) roundedRect(x, y, w, h, r float64, reverse bool) {
 	k := r * arcK
 	x1, y1 := x+w, y+h
 	if reverse {
-		p.moveTo(f32(x+r), f32(y))
-		p.cubeTo(f32(x+r-k), f32(y), f32(x), f32(y+r-k), f32(x), f32(y+r))
-		p.lineTo(f32(x), f32(y1-r))
-		p.cubeTo(f32(x), f32(y1-r+k), f32(x+r-k), f32(y1), f32(x+r), f32(y1))
-		p.lineTo(f32(x1-r), f32(y1))
-		p.cubeTo(f32(x1-r+k), f32(y1), f32(x1), f32(y1-r+k), f32(x1), f32(y1-r))
-		p.lineTo(f32(x1), f32(y+r))
-		p.cubeTo(f32(x1), f32(y+r-k), f32(x1-r+k), f32(y), f32(x1-r), f32(y))
+		p.moveTo(float32(x+r), float32(y))
+		p.cubeTo(float32(x+r-k), float32(y), float32(x), float32(y+r-k), float32(x), float32(y+r))
+		p.lineTo(float32(x), float32(y1-r))
+		p.cubeTo(float32(x), float32(y1-r+k), float32(x+r-k), float32(y1), float32(x+r), float32(y1))
+		p.lineTo(float32(x1-r), float32(y1))
+		p.cubeTo(float32(x1-r+k), float32(y1), float32(x1), float32(y1-r+k), float32(x1), float32(y1-r))
+		p.lineTo(float32(x1), float32(y+r))
+		p.cubeTo(float32(x1), float32(y+r-k), float32(x1-r+k), float32(y), float32(x1-r), float32(y))
 	} else {
-		p.moveTo(f32(x+r), f32(y))
-		p.lineTo(f32(x1-r), f32(y))
-		p.cubeTo(f32(x1-r+k), f32(y), f32(x1), f32(y+r-k), f32(x1), f32(y+r))
-		p.lineTo(f32(x1), f32(y1-r))
-		p.cubeTo(f32(x1), f32(y1-r+k), f32(x1-r+k), f32(y1), f32(x1-r), f32(y1))
-		p.lineTo(f32(x+r), f32(y1))
-		p.cubeTo(f32(x+r-k), f32(y1), f32(x), f32(y1-r+k), f32(x), f32(y1-r))
-		p.lineTo(f32(x), f32(y+r))
-		p.cubeTo(f32(x), f32(y+r-k), f32(x+r-k), f32(y), f32(x+r), f32(y))
+		p.moveTo(float32(x+r), float32(y))
+		p.lineTo(float32(x1-r), float32(y))
+		p.cubeTo(float32(x1-r+k), float32(y), float32(x1), float32(y+r-k), float32(x1), float32(y+r))
+		p.lineTo(float32(x1), float32(y1-r))
+		p.cubeTo(float32(x1), float32(y1-r+k), float32(x1-r+k), float32(y1), float32(x1-r), float32(y1))
+		p.lineTo(float32(x+r), float32(y1))
+		p.cubeTo(float32(x+r-k), float32(y1), float32(x), float32(y1-r+k), float32(x), float32(y1-r))
+		p.lineTo(float32(x), float32(y+r))
+		p.cubeTo(float32(x), float32(y+r-k), float32(x+r-k), float32(y), float32(x+r), float32(y))
 	}
 	p.close()
 }
-
-func f32(v float64) float32 { return float32(v) }
 
 // painter draws onto img in physical pixels. A painter on a SubImage clips
 // everything it draws to the sub-image's bounds.

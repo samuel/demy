@@ -3,7 +3,11 @@
 All notable changes to demy are listed here. Until v1.0.0, minor releases may include breaking
 changes; they are called out under each release.
 
-## Unreleased
+## v0.4.0 — 2026-12-29
+
+Adds font fallback and bidirectional text, and ties each option to the constructors it applies
+to. Upgrade if you render untrusted input: v0.3.0 can panic on some text, and small scenes and
+templates can exhaust its memory.
 
 Breaking changes:
 

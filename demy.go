@@ -113,8 +113,9 @@ func (s FontStyle) italic() bool { return s&FontItalic != 0 }
 // mixed. Text references a family by its key in Config.Fonts.
 //
 // A FontFamily may be shared by concurrent renders and canvases. Add all of its
-// styles before the first Render that uses it: AddStyle and AddStyleBDF are not
-// safe to call while a render may be reading the family. Create one with a Load
+// styles and fallbacks before the first Render that uses it: AddStyle,
+// AddStyleBDF, and AddFallback are not safe to call while a render may be
+// reading the family. Create one with a Load
 // function; a zero value is not usable and rendering text with it is an error.
 type FontFamily struct {
 	name string
@@ -122,6 +123,9 @@ type FontFamily struct {
 	faces map[FontStyle]*font.Face
 	// bitmap holds one font per style; non-nil marks a bitmap family.
 	bitmap map[FontStyle]*bitmapFont
+	// fallbacks are tried in order for characters the family lacks. It holds
+	// their own fallbacks too, and never the family itself.
+	fallbacks []*FontFamily
 
 	shapers shaperPool
 
@@ -139,9 +143,18 @@ var errFontNotLoaded = errors.New("demy: font family is not loaded; create it wi
 // isLoaded reports whether the family was created by one of the Load functions.
 func (ff *FontFamily) isLoaded() bool { return ff.faces != nil || ff.bitmap != nil }
 
-// bitmapVariant returns the bitmap font closest to the requested style.
+// bitmapVariant returns the bitmap font closest to the requested style, set up
+// to use the family's fallbacks.
 func (ff *FontFamily) bitmapVariant(style FontStyle) *bitmapFont {
-	return ff.bitmap[closestStyle(ff.bitmap, style)]
+	bf := ff.bitmap[closestStyle(ff.bitmap, style)]
+	if len(ff.fallbacks) == 0 {
+		return bf
+	}
+	c := *bf
+	for _, fb := range ff.fallbacks {
+		c.fallbacks = append(c.fallbacks, fb.bitmap[closestStyle(fb.bitmap, style)])
+	}
+	return &c
 }
 
 // LoadFontFile loads a TTF or OTF file as the Regular style of a new family.

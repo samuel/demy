@@ -18,6 +18,7 @@ Layouts change in this release:
 Added:
 
 - `AlignBaseline` lines up text of different sizes in an `HStack` (`"baseline"` in scenes).
+- `FontFamily.AddFallback` names families to take characters from when a font lacks them.
 
 Improved:
 

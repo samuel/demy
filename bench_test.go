@@ -84,17 +84,34 @@ func textPage() demy.Node {
 	return demy.VStack(demy.Padding(16), demy.Gap(6), demy.Children(paras...))
 }
 
-// BenchmarkRenderText renders textPage on TRMNL Original.
+// BenchmarkRenderText renders textPage on TRMNL Original, with a font that has
+// no fallbacks and one with a fallback that is never used.
 func BenchmarkRenderText(b *testing.B) {
-	cfg := demy.TRMNLOriginal
-	cfg.Fonts = map[string]*demy.FontFamily{"sans": demy.MustLoadFontBytes("sans", goregular.TTF)}
-	c := demy.MustNew(cfg)
-	root := textPage()
-	b.ReportAllocs()
-	for b.Loop() {
-		if _, err := c.Render(b.Context(), root, demy.Paletted); err != nil {
-			b.Fatal(err)
-		}
+	sans := demy.MustLoadFontBytes("sans", goregular.TTF)
+	unused := demy.MustLoadFontBytes("sans", goregular.TTF)
+	hebrew, err := demy.LoadFontFile("hebrew", "testdata/fonts/NotoSansHebrew-subset.ttf")
+	if err != nil {
+		b.Fatal(err)
+	}
+	if err := unused.AddFallback(hebrew); err != nil {
+		b.Fatal(err)
+	}
+	for _, bb := range []struct {
+		name string
+		font *demy.FontFamily
+	}{{"NoFallback", sans}, {"UnusedFallback", unused}} {
+		b.Run(bb.name, func(b *testing.B) {
+			cfg := demy.TRMNLOriginal
+			cfg.Fonts = map[string]*demy.FontFamily{"sans": bb.font}
+			c := demy.MustNew(cfg)
+			root := textPage()
+			b.ReportAllocs()
+			for b.Loop() {
+				if _, err := c.Render(b.Context(), root, demy.Paletted); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
 	}
 }
 

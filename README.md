@@ -223,6 +223,25 @@ Fonts may be TrueType or OpenType files, or the first font of a collection. A st
 isn't loaded uses the closest loaded one, thickened for a heavier weight and slanted for
 italics.
 
+### Font fallback
+
+`AddFallback` names other families to take characters from when a family lacks them, such as
+symbols or another script. They are tried in order:
+
+```go
+sans := demy.MustLoadFontBytes("sans", goregular.TTF)
+err := sans.AddFallback(hebrew, symbols)
+cfg.Fonts = map[string]*demy.FontFamily{"sans": sans}
+
+demy.Text("☀ 23.4 °C", demy.Style{Font: "sans", Size: 12})
+```
+
+Fallbacks are part of the family, so scenes, templates, and scripts need no changes. A fallback
+uses its style closest to the text's, at the same size, and a line grows if a fallback on it is
+taller. Accents and other combining marks come from the same font as their letter when one has
+both. A family's own fallbacks are included, but not ones it gains later. Vector and bitmap
+families can't be mixed. A character that no font has renders as the first family's missing glyph.
+
 ### Bitmap fonts
 
 BDF pixel fonts render without antialiasing, so they stay crisp on 1-bit and 2-bit displays.
@@ -239,7 +258,10 @@ demy.Text("Crisp pixels", demy.Style{Font: "pixel"})
 - `Style.Size` is ignored; glyphs render at their native size × `Scale` (nearest-neighbor).
 - Color snaps to the nearest palette color when quantizing (so red text stays red on a BWR
   panel); unquantized renders use the color as is, without blending.
-- Missing glyphs fall back to the font's `DEFAULT_CHAR`. Tabs are drawn as spaces.
+- Missing glyphs come from the family's fallbacks, then the font's `DEFAULT_CHAR`. Tabs are drawn
+  as spaces.
+- Fallback glyphs sit on the first font's baseline without changing the line height, so taller
+  ones can overlap the line above.
 - A style that isn't loaded uses the closest loaded one, without thickening or slanting.
 - Bitmap text is composited after everything else, so it always draws on top. Only `Frame`
   and `Box` with `Clip` clip it.
@@ -547,9 +569,11 @@ address.
 
 ## Limitations
 
-- **No font fallback.** Each `Text` uses one font family, and glyphs the font lacks (emoji,
-  CJK, symbols) render as its `.notdef` glyph, usually an empty box. Bitmap fonts fall back to
-  the font's `DEFAULT_CHAR`, then to a blank advance. Load a font that covers the text you render.
+- **No color emoji.** Glyphs in color formats (CBDT, sbix, SVG, COLR) have no outline and draw
+  nothing. Use a monochrome font such as Noto Emoji, as a [fallback](#font-fallback) if needed.
+- **Missing characters aren't errors.** A character that neither a font nor its fallbacks have
+  renders as the font's `.notdef` glyph, usually an empty box. Bitmap fonts use `DEFAULT_CHAR`,
+  then a blank advance.
 - **Paragraphs are left to right.** Right-to-left text (Arabic, Hebrew) is shaped right to
   left within a run, but the base direction of every paragraph is left to right. A
   right-to-left paragraph with more than one run (numbers, Latin text, punctuation) puts its

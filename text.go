@@ -20,10 +20,10 @@ import (
 // laid out once and drawn with the lines it was measured with. Sizes are in
 // logical pixels.
 type textLayout struct {
-	lines       []textLine // vector fonts
-	face        faceStyle  // vector fonts
-	bitmapLines [][]rune   // bitmap fonts
-	width       float64    // widest line
+	lines       []textLine  // vector fonts
+	faces       []faceStyle // vector fonts: the family's face, then its fallbacks'
+	bitmapLines [][]rune    // bitmap fonts
+	width       float64     // widest line
 	height      float64
 }
 
@@ -37,6 +37,7 @@ type textLine struct {
 
 type placedGlyph struct {
 	id   font.GID
+	face int32   // index in textLayout.faces
 	x, y float64 // Y down
 }
 
@@ -145,11 +146,18 @@ type singleFace struct{ face *font.Face }
 
 func (s singleFace) ResolveFace(rune) *font.Face { return s.face }
 
+// lineMetric holds a face's distances around the baseline.
+type lineMetric struct{ ascent, descent, gap float64 }
+
+func (m lineMetric) max(o lineMetric) lineMetric {
+	return lineMetric{max(m.ascent, o.ascent), max(m.descent, o.descent), max(m.gap, o.gap)}
+}
+
 // lineMetrics returns the face's ascent, descent, and line gap at size.
-func lineMetrics(face *font.Face, size float64) (ascent, descent, gap float64) {
+func lineMetrics(face *font.Face, size float64) lineMetric {
 	ext, _ := face.FontHExtents()
 	scale := size / float64(face.Upem())
-	return float64(ext.Ascender) * scale, -float64(ext.Descender) * scale, float64(ext.LineGap) * scale
+	return lineMetric{float64(ext.Ascender) * scale, -float64(ext.Descender) * scale, float64(ext.LineGap) * scale}
 }
 
 func toFixed(v float64) fixed.Int26_6   { return fixed.Int26_6(math.Round(v * 64)) }
@@ -166,19 +174,25 @@ const maxWrapWidth = fixed.Int26_6(math.MaxInt32 >> 1)
 // last line ends in "…". Lines are separated by "\n", "\r\n", or "\r", and
 // each starts a new line, even when empty.
 func (ff *FontFamily) layoutText(s string, st Style, size, width float64) textLayout {
-	fs := ff.face(st.Weight)
-	fs.size = size
-	lay := textLayout{face: fs}
 	if s == "" {
-		return lay
+		return textLayout{}
 	}
+	lay := textLayout{faces: make([]faceStyle, 0, 1+len(ff.fallbacks))}
+	lay.faces = append(lay.faces, ff.face(st.Weight))
+	for _, fb := range ff.fallbacks {
+		lay.faces = append(lay.faces, fb.face(st.Weight))
+	}
+	for i := range lay.faces {
+		lay.faces[i].size = size
+	}
+	primary := lay.faces[0].face
 	s = strings.ReplaceAll(s, "\r\n", "\n")
 	s = strings.ReplaceAll(s, "\r", "\n")
 	paras := strings.Split(s, "\n")
 
 	// The shaper rounds sizes up to whole pixels, so shape at one pixel per
-	// font unit and scale the result.
-	upem := float64(fs.face.Upem())
+	// font unit of the primary face and scale the result.
+	upem := float64(primary.Upem())
 	unit := size / upem // logical pixels per font unit
 	maxW := maxWrapWidth
 	if !isUnbounded(width) {
@@ -186,19 +200,30 @@ func (ff *FontFamily) layoutText(s string, st Style, size, width float64) textLa
 	}
 	ts := ff.shapers.get()
 	defer ff.shapers.put(ts)
-	face := ts.face(fs.face)
-	sizeFixed := fixed.I(int(fs.face.Upem()))
+	faces := make([]*font.Face, len(lay.faces)) // the shaper's copies of lay.faces
+	for i, fs := range lay.faces {
+		faces[i] = ts.face(fs.face)
+	}
+	sizeFixed := fixed.I(int(primary.Upem()))
 	shape := func(runes []rune) []shaping.Output {
 		in := shaping.Input{
 			Text:      runes,
 			RunEnd:    len(runes),
 			Direction: di.DirectionLTR,
-			Face:      face,
+			Face:      faces[0],
 			Size:      sizeFixed,
 			Language:  shapingLanguage,
 		}
 		var outs []shaping.Output
-		for _, run := range ts.seg.Split(in, singleFace{face}) {
+		runs := ts.seg.Split(in, singleFace{faces[0]})
+		if len(faces) > 1 {
+			var split []shaping.Input
+			for _, run := range runs {
+				split = appendByFace(split, run, faces)
+			}
+			runs = split
+		}
+		for _, run := range runs {
 			outs = append(outs, ts.shaper.Shape(run))
 		}
 		return outs
@@ -235,14 +260,23 @@ func (ff *FontFamily) layoutText(s string, st Style, size, width float64) textLa
 		lines = lines[:st.MaxLines]
 	}
 
-	ascent, descent, gap := lineMetrics(fs.face, size)
+	metrics := make([]lineMetric, len(lay.faces))
+	for i, fs := range lay.faces {
+		metrics[i] = lineMetrics(fs.face, size)
+	}
 	stretch := st.LineHeight
 	if stretch == 0 {
 		stretch = 1
 	}
 	var y float64
 	for i, l := range lines {
-		a := ascent
+		// A line is as tall as the tallest face on it, and at least as tall as
+		// the primary face.
+		m := metrics[0]
+		for _, out := range l {
+			m = m.max(metrics[slices.Index(faces, out.Face)])
+		}
+		a := m.ascent
 		if i > 0 {
 			a *= stretch
 		}
@@ -250,11 +284,13 @@ func (ff *FontFamily) layoutText(s string, st Style, size, width float64) textLa
 		slices.SortFunc(l, func(a, b shaping.Output) int { return int(a.VisualIndex - b.VisualIndex) })
 		var x float64
 		for _, out := range l {
+			face := int32(slices.Index(faces, out.Face))
 			for _, g := range out.Glyphs {
 				tl.glyphs = append(tl.glyphs, placedGlyph{
-					id: g.GlyphID,
-					x:  x + fromFixed(g.XOffset)*unit,
-					y:  -fromFixed(g.YOffset) * unit,
+					id:   g.GlyphID,
+					face: face,
+					x:    x + fromFixed(g.XOffset)*unit,
+					y:    -fromFixed(g.YOffset) * unit,
 				})
 				x += fromFixed(g.Advance) * unit
 			}
@@ -262,10 +298,8 @@ func (ff *FontFamily) layoutText(s string, st Style, size, width float64) textLa
 		tl.width = x
 		lay.width = max(lay.width, x)
 		lay.lines = append(lay.lines, tl)
-		y += a + (descent+gap)*stretch
-	}
-	if len(lines) > 0 {
-		lay.height = lay.lines[len(lay.lines)-1].baseline + descent
+		lay.height = tl.baseline + m.descent
+		y += a + (m.descent+m.gap)*stretch
 	}
 	return lay
 }
@@ -318,8 +352,6 @@ func (ff *FontFamily) outline(fs faceStyle, id font.GID) []opentype.Segment {
 // drawText fills the laid-out lines of ff, aligned within width, with the
 // text's top-left corner at (x, y). Coordinates are in logical pixels.
 func (ff *FontFamily) drawText(p *painter, lay *textLayout, st Style, x, y, width, scale float64) {
-	fs := lay.face
-	f := fs.size * scale / float64(fs.face.Upem())
 	for _, l := range lay.lines {
 		lx := x
 		switch st.Align {
@@ -335,6 +367,8 @@ func (ff *FontFamily) drawText(p *painter, lay *textLayout, st Style, x, y, widt
 		for _, g := range l.glyphs {
 			gx := (lx + g.x) * scale
 			gy := base + g.y*scale
+			fs := lay.faces[g.face]
+			f := fs.size * scale / float64(fs.face.Upem())
 			for _, seg := range ff.outline(fs, g.id) {
 				pt := func(i int) (float32, float32) {
 					a := seg.Args[i]

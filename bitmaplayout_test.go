@@ -76,7 +76,7 @@ func TestVectorEllipsis(t *testing.T) {
 	if len(lay.lines) != 2 {
 		t.Fatalf("lines = %d, want 2", len(lay.lines))
 	}
-	ellipsis, _ := lay.face.face.NominalGlyph('…')
+	ellipsis, _ := lay.faces[0].face.NominalGlyph('…')
 	last := lay.lines[1].glyphs
 	if len(last) == 0 || last[len(last)-1].id != ellipsis {
 		t.Error("last line doesn't end in an ellipsis")
@@ -92,7 +92,8 @@ func TestVectorEllipsis(t *testing.T) {
 // lines, which follows the font's ascent, descent, and line gap.
 func TestVectorTextLines(t *testing.T) {
 	ff := MustLoadFontBytes("sans", goregular.TTF)
-	ascent, descent, gap := lineMetrics(ff.faces[FontRegular], 16)
+	m := lineMetrics(ff.faces[FontRegular], 16)
+	ascent, descent, gap := m.ascent, m.descent, m.gap
 	for _, tt := range []struct {
 		text  string
 		lines int

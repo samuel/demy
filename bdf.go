@@ -44,13 +44,27 @@ type bitmapFont struct {
 	spaceAdvance int  // advance for runes with no glyph and no default glyph
 	defaultChar  rune // -1 if absent
 	glyphs       map[rune]bitmapGlyph
+	fallbacks    []*bitmapFont // tried in order for runes without a glyph
 }
 
-// glyph returns the glyph for r, falling back to the font's default character.
-// The boolean is false when neither r nor a default glyph is available, in which
+// lookup returns the glyph for r from the font or its fallbacks.
+func (f *bitmapFont) lookup(r rune) (bitmapGlyph, bool) {
+	if g, ok := f.glyphs[r]; ok {
+		return g, true
+	}
+	for _, fb := range f.fallbacks {
+		if g, ok := fb.glyphs[r]; ok {
+			return g, true
+		}
+	}
+	return bitmapGlyph{}, false
+}
+
+// glyph returns the glyph for r, falling back to the font's default character
+// if neither the font nor its fallbacks have it. The boolean is false when neither r nor a default glyph is available, in which
 // case the caller should advance by spaceAdvance.
 func (f *bitmapFont) glyph(r rune) (bitmapGlyph, bool) {
-	if g, ok := f.glyphs[r]; ok {
+	if g, ok := f.lookup(r); ok {
 		return g, true
 	}
 	if f.defaultChar >= 0 {

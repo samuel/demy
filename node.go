@@ -1088,7 +1088,7 @@ func layoutBitmapText(bf *bitmapFont, text string, maxW float64, style Style) []
 // the end of the line until the marker fits within maxW font pixels.
 func appendEllipsis(bf *bitmapFont, line []rune, maxW int, fit bool) []rune {
 	marker := []rune("...")
-	if _, ok := bf.glyphs['…']; ok {
+	if _, ok := bf.lookup('…'); ok {
 		marker = []rune{'…'}
 	}
 	if fit {

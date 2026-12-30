@@ -22,13 +22,20 @@ func TestConcurrentCanvasRender(t *testing.T) {
 		if err := sans.AddStyle(gobold.TTF, demy.FontBold); err != nil {
 			t.Fatal(err)
 		}
+		hebrew, err := demy.LoadFontFile("hebrew", "testdata/fonts/NotoSansHebrew-subset.ttf")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := sans.AddFallback(hebrew); err != nil {
+			t.Fatal(err)
+		}
 		cfg := demy.TRMNLOriginal
 		cfg.Fonts = map[string]*demy.FontFamily{"sans": sans}
 		return demy.MustNew(cfg)
 	}
 	scene := func(i int) demy.Node {
 		// Each goroutine uses different characters so glyph caches fill concurrently.
-		text := strings.Repeat(string(rune('A'+i))+string(rune('a'+i))+"é€ ", 20)
+		text := strings.Repeat(string(rune('A'+i))+string(rune('a'+i))+"é€ "+string(rune('א'+i))+"ש ", 20)
 		return demy.VStack(
 			demy.Text(text, demy.Style{Font: "sans", Size: 14}),
 			demy.Text(text, demy.Style{Font: "sans", Size: 20, Weight: demy.FontBold, Overflow: demy.TextOverflowEllipsis, MaxLines: 1}),

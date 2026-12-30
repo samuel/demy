@@ -17,8 +17,8 @@ import (
 func layoutTree(t *testing.T, n Node, w, h float64) node {
 	t.Helper()
 	cfg := &Config{Fonts: map[string]*FontFamily{
-		"sans": MustLoadFontBytes("sans", goregular.TTF),
-		"px":   MustLoadBDFBytes("px", []byte(testBDF)),
+		"sans": MustLoadFontBytes(goregular.TTF),
+		"px":   MustLoadBDFBytes([]byte(testBDF)),
 	}}
 	built, err := buildNode(n, cfg, nil)
 	if err != nil {
@@ -216,7 +216,7 @@ func TestAlignBaseline(t *testing.T) {
 	}
 	baseline := func(n *textNode) float64 {
 		if n.style.Font == "px" {
-			return n.bounds.y + float64(MustLoadBDFBytes("px", []byte(testBDF)).bitmapVariant(FontRegular).ascent)
+			return n.bounds.y + float64(MustLoadBDFBytes([]byte(testBDF)).bitmapVariant(FontRegular).ascent)
 		}
 		return n.bounds.y + n.lay.lines[0].baseline
 	}

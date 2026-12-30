@@ -279,7 +279,7 @@ func nodeToScene(n demy.Node) (Node, error) {
 		children = v.Children
 	case *demy.GridRowNode:
 		sn = Node{Type: "row"}
-		children = v.Children
+		children = codec.RowCells(v)
 	default:
 		return Node{}, fmt.Errorf("unknown node type %T", n)
 	}

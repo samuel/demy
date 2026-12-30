@@ -70,7 +70,7 @@ func TestBitmapFractionalScaleMeasure(t *testing.T) {
 }
 
 func TestVectorEllipsis(t *testing.T) {
-	ff := MustLoadFontBytes("sans", goregular.TTF)
+	ff := MustLoadFontBytes(goregular.TTF)
 	st := Style{Font: "sans", Size: 12, MaxLines: 2, Overflow: TextOverflowEllipsis}
 	lay := ff.layoutText(strings.Repeat("word ", 40), st, 16, 100)
 	if len(lay.lines) != 2 {
@@ -91,7 +91,7 @@ func TestVectorEllipsis(t *testing.T) {
 // TestVectorTextLines checks line breaking at newlines and the height of the
 // lines, which follows the font's ascent, descent, and line gap.
 func TestVectorTextLines(t *testing.T) {
-	ff := MustLoadFontBytes("sans", goregular.TTF)
+	ff := MustLoadFontBytes(goregular.TTF)
 	m := lineMetrics(ff.faces[FontRegular], 16)
 	ascent, descent, gap := m.ascent, m.descent, m.gap
 	for _, tt := range []struct {

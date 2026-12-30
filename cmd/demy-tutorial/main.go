@@ -51,12 +51,12 @@ func main() {
 	addr := flag.String("addr", "127.0.0.1:8081", "listen address")
 	flag.Parse()
 
-	font := demy.MustLoadFontBytes("sans", goregular.TTF)
+	font := demy.MustLoadFontBytes(goregular.TTF)
 	baseCfg = demy.TRMNLOriginal
 	baseCfg.Fonts = map[string]*demy.FontFamily{
 		"sans":     font,
-		"spleen":   demy.MustLoadBDFBytes("spleen", spleenBDF),
-		"tomthumb": demy.MustLoadBDFBytes("tomthumb", tomThumbBDF),
+		"spleen":   demy.MustLoadBDFBytes(spleenBDF),
+		"tomthumb": demy.MustLoadBDFBytes(tomThumbBDF),
 	}
 
 	mux := http.NewServeMux()

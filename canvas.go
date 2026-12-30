@@ -237,17 +237,27 @@ func (c *Canvas) draw(rs *renderState, root Node, q *quantizer) (*image.RGBA, []
 	return img, dctx.textBlits, nil
 }
 
-// Render lays out and rasterizes root. ColorModeDefault uses Config.ColorMode,
-// and RGBA if Config.ColorMode is also ColorModeDefault. Paletted mode
-// quantizes to Config.Palette and returns an *image.Paletted whose palette is
-// Config.Palette in the same order. algo selects the dithering applied when
-// quantizing (default NoDithering); an ImageNode with its own Dither is
-// dithered with that algorithm instead, so images can be dithered while text
-// stays crisp.
+// Render lays out and rasterizes root. Options are a ColorMode and a Dither.
+//
+// The mode defaults to Config.ColorMode, or RGBA if that is also
+// ColorModeDefault. Paletted mode quantizes to Config.Palette and returns an
+// *image.Paletted whose palette is Config.Palette in the same order. The Dither
+// selects the dithering applied when quantizing (default NoDithering); an
+// ImageNode with its own Dither is dithered with that algorithm instead, so
+// images can be dithered while text stays crisp.
 //
 // Rendering stops early when ctx is done, returning an error that wraps the
 // context's error.
-func (c *Canvas) Render(ctx context.Context, root Node, mode ColorMode, algo ...Dither) (image.Image, error) {
+func (c *Canvas) Render(ctx context.Context, root Node, opts ...RenderOption) (image.Image, error) {
+	mode, algorithm := ColorModeDefault, NoDithering
+	for _, opt := range opts {
+		switch v := opt.(type) {
+		case ColorMode:
+			mode = v
+		case Dither:
+			algorithm = v
+		}
+	}
 	if mode == ColorModeDefault {
 		mode = c.cfg.ColorMode
 	}
@@ -256,10 +266,6 @@ func (c *Canvas) Render(ctx context.Context, root Node, mode ColorMode, algo ...
 	}
 	if err := mode.check(); err != nil {
 		return nil, err
-	}
-	algorithm := NoDithering
-	if len(algo) > 0 {
-		algorithm = algo[0]
 	}
 	if err := algorithm.check(); err != nil {
 		return nil, err

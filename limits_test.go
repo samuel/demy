@@ -15,7 +15,7 @@ import (
 	"samuelks.com/demy"
 )
 
-var sansFont = sync.OnceValue(func() *demy.FontFamily { return demy.MustLoadFontBytes("sans", goregular.TTF) })
+var sansFont = sync.OnceValue(func() *demy.FontFamily { return demy.MustLoadFontBytes(goregular.TTF) })
 
 // textConfig returns a w×h config whose default text style is 12pt "sans".
 func textConfig(w, h int) demy.Config {

@@ -4,8 +4,6 @@ import (
 	"image/color"
 	"testing"
 
-	"golang.org/x/image/font/gofont/goregular"
-
 	"samuelks.com/demy"
 )
 
@@ -173,40 +171,4 @@ func TestGridOverflowNotDrawn(t *testing.T) {
 			}
 		}
 	}
-}
-
-func TestGridRowFlatten(t *testing.T) {
-	sans := demy.MustLoadFontBytes("sans", goregular.TTF)
-	cfg := demy.TRMNLOriginal
-	cfg.Fonts = map[string]*demy.FontFamily{"sans": sans}
-	cfg.DefaultTextStyle = demy.Style{Font: "sans", Size: 12}
-
-	g := demy.Grid(
-		demy.Columns(demy.GridAuto(), demy.GridFr(1)),
-		demy.RowGap(4),
-		demy.ColGap(8),
-		demy.GridRow(demy.Text("Name"), demy.Text("Value")),
-		demy.GridRow(demy.Text("Temp"), demy.Text("72 °F")),
-	)
-	if len(g.Children) != 2 {
-		t.Fatalf("want 2 GridRowNode children, got %d", len(g.Children))
-	}
-	renderGridCfg(t, g, 300, 100, cfg)
-}
-
-func TestGridRowMixedFlat(t *testing.T) {
-	// Mix of bare cells and GridRowNode children should both work.
-	sans := demy.MustLoadFontBytes("sans", goregular.TTF)
-	cfg := demy.TRMNLOriginal
-	cfg.Fonts = map[string]*demy.FontFamily{"sans": sans}
-	cfg.DefaultTextStyle = demy.Style{Font: "sans", Size: 12}
-
-	g := demy.Grid(
-		demy.Columns(demy.GridAuto(), demy.GridFr(1)),
-		// bare cells
-		demy.Text("A"), demy.Text("B"),
-		// row-wrapped cells
-		demy.GridRow(demy.Text("C"), demy.Text("D")),
-	)
-	renderGridCfg(t, g, 300, 100, cfg)
 }

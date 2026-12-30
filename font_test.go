@@ -10,8 +10,8 @@ import (
 )
 
 func TestTextFontErrors(t *testing.T) {
-	sans := MustLoadFontBytes("sans", goregular.TTF)
-	px := MustLoadBDFBytes("px", []byte(testBDF))
+	sans := MustLoadFontBytes(goregular.TTF)
+	px := MustLoadBDFBytes([]byte(testBDF))
 	fonts := map[string]*FontFamily{"sans": sans, "px": px, "zero": {}}
 	tests := map[string]struct {
 		def  Style

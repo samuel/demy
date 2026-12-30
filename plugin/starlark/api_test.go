@@ -15,7 +15,7 @@ import (
 
 func testCfg() demy.Config {
 	cfg := demy.TRMNLOriginal
-	cfg.Fonts = map[string]*demy.FontFamily{"sans": demy.MustLoadFontBytes("sans", goregular.TTF)}
+	cfg.Fonts = map[string]*demy.FontFamily{"sans": demy.MustLoadFontBytes(goregular.TTF)}
 	cfg.DefaultTextStyle = demy.Style{Font: "sans", Size: 12}
 	return cfg
 }

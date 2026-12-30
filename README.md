@@ -32,7 +32,7 @@ import (
     "samuelks.com/demy"
 )
 
-sans := demy.MustLoadFontBytes("sans", goregular.TTF)
+sans := demy.MustLoadFontBytes(goregular.TTF)
 if err := sans.AddStyle(gobold.TTF, demy.FontBold); err != nil {
     log.Fatal(err)
 }
@@ -57,7 +57,7 @@ root := demy.VStack(demy.Gap(4), demy.Padding(8),
     ),
 )
 
-img, err := c.Render(context.Background(), root, demy.ColorModeDefault) // the preset's 4-gray palette
+img, err := c.Render(context.Background(), root) // in the preset's 4-gray palette
 if err != nil {
     log.Fatal(err)
 }
@@ -85,19 +85,24 @@ demy.VStack(demy.Gap(4), demy.Children(rows...))
 ```
 
 Nil children (including typed nil pointers) are skipped, so optional nodes can be passed
-directly. In a `Grid` a skipped child takes no cell, so later children move up one cell.
+directly. In a `Grid` a skipped child takes no cell, so later children move up one cell; in a
+`GridRow` a nil child leaves its cell empty.
+
+Each constructor takes only the options that apply to it, so `Box(Gap(4))` doesn't compile. To
+build a list of options, use the constructor's option type, such as `[]demy.StackOption` or
+`[]demy.BoxOption`.
 
 | Constructor | Options |
 |-------------|---------|
 | `VStack(opts...)` / `HStack(opts...)` | `Gap`, `Padding`, `AlignStart`/`AlignCenter`/`AlignEnd`/`AlignBaseline`, children |
 | `ZStack(opts...)` | `ZAlignTopLeading` (default), `ZAlignTop`, …, `ZAlignBottomTrailing`, children |
-| `Box(opts...)` | `Padding`, `Background(color)`, `Border(width, color)` (insets children by its width), `CornerRadius`, `Clip` (rectangular, ignores corner radius), children |
+| `Box(opts...)` | `Padding`, `Background(color)`, `Border(width, color)` (insets children by its width; a nil color is the foreground role), `CornerRadius`, `Clip` (rectangular, ignores corner radius), children |
 | `Frame(w, h, children...)` | constrains children to exactly w×h and clips to its bounds |
 | `Spacer()` / `Spacer(weight)` | fills remaining stack space |
 | `Weighted(weight, child)` | gives child a proportional share of remaining stack space; its cross-axis size counts toward the stack's |
-| `Divider()` | 1px rule in the muted color; orientation follows the enclosing stack, and a vertical divider spans the `HStack`'s height; horizontal in other containers. It never widens its container |
+| `Divider(opts...)` | `DividerSize(px)` (default 1), `DividerColor(color)` (default muted). Its orientation follows the enclosing stack, and a vertical divider spans the `HStack`'s height; horizontal in other containers. It never widens its container |
 | `Grid(opts...)` | `Columns(...)` (required), `Rows(...)`, `Gap`, `RowGap`, `ColGap`, `Padding`, children |
-| `GridRow(children...)` | optional grouping of one row's cells; flattened by `Grid` |
+| `GridRow(children...)` | one row of a `Grid`. It always starts a new row; missing cells are left empty, and more cells than columns is an error |
 
 An `HStack` gives each child its natural width (its size with no width limit), limited to the
 stack's width. If the children don't fit, the widest ones that aren't `Frame`, `Spacer`, or
@@ -210,7 +215,7 @@ demy.Text("Title", demy.Class("h1"), demy.Style{Color: demy.DarkGray})
 ### Fonts
 
 ```go
-ff, err := demy.LoadFontFile("sans", "Inter-Regular.ttf") // or LoadFontBytes / Must… variants
+ff, err := demy.LoadFontFile("Inter-Regular.ttf") // or LoadFontBytes / Must… variants
 err = ff.AddStyle(boldTTF, demy.FontBold)
 err = ff.AddStyle(boldItalicTTF, demy.FontBold|demy.FontItalic)
 cfg.Fonts = map[string]*demy.FontFamily{"sans": ff}
@@ -229,7 +234,7 @@ italics.
 symbols or another script. They are tried in order:
 
 ```go
-sans := demy.MustLoadFontBytes("sans", goregular.TTF)
+sans := demy.MustLoadFontBytes(goregular.TTF)
 err := sans.AddFallback(hebrew, symbols)
 cfg.Fonts = map[string]*demy.FontFamily{"sans": sans}
 
@@ -248,7 +253,7 @@ BDF pixel fonts render without antialiasing, so they stay crisp on 1-bit and 2-b
 They are loaded into `Config.Fonts` and referenced by name like vector fonts:
 
 ```go
-px := demy.MustLoadBDFBytes("pixel", spleenBDF) // or LoadBDFFile
+px := demy.MustLoadBDFBytes(spleenBDF) // or LoadBDFFile
 err := px.AddStyleBDF(spleenBoldBDF, demy.FontBold)
 cfg.Fonts = map[string]*demy.FontFamily{"pixel": px} // or add to an existing map
 
@@ -322,8 +327,8 @@ correction levels: `ECLevelLow` (~7%), `ECLevelMedium` (~15%, default), `ECLevel
 ## Rendering
 
 ```go
-img, err := c.Render(ctx, root, mode)                         // mode: RGBA, Grayscale, Paletted
-img, err := c.Render(ctx, root, demy.ColorModeDefault)        // use Config.ColorMode
+img, err := c.Render(ctx, root)                               // Config.ColorMode, or RGBA if unset
+img, err := c.Render(ctx, root, demy.Grayscale)               // or RGBA, Paletted
 img, err := c.Render(ctx, root, demy.Paletted, demy.Atkinson) // dither the whole scene
 ```
 
@@ -337,11 +342,11 @@ writes a paletted image as a 1-, 2-, 4-, or 8-bit indexed PNG. Translucent pixel
 translucent `Roles.Background`) are composited over white when converting to grayscale or
 quantizing. `Render` is safe to call from multiple goroutines, and fonts can be
 shared between canvases. `New` copies the `Config` but shares its maps and slices (`Fonts`,
-`Images`, `Styles`, `Palette`), so don't modify them, or call `AddStyle`/`AddStyleBDF` on a
-font, after the first `Render`. `New` rejects pixel dimensions outside 1–16384, non-positive physical
+`Images`, `Styles`, `Palette`), so don't modify them, or call `AddStyle`, `AddStyleBDF`, or
+`AddFallback` on a font, after the first `Render`. `New` rejects pixel dimensions outside 1–16384, non-positive physical
 dimensions, an effective scale outside [0.5, 64], an unknown `Config.ColorMode`, and an invalid
 `Config.Palette`. `Render` returns an error for `Paletted` without a palette and for unknown
-color modes or dithering algorithms.
+values of any enum, such as a color mode, alignment, or font weight.
 
 A typical dashboard renders in about 6 ms on TRMNL Original and 30 ms on TRMNL X
 (`go test -bench RenderDashboard`, Apple M-series).
@@ -421,7 +426,8 @@ data, err = jsonscene.Marshal(root, jsontext.WithIndent("  "))
 
 Colors serialize as role names (`"muted"`) or `"#rrggbb"`/`"#rrggbbaa"` (straight alpha).
 Images serialize by key, resolved against `Config.Images`; an image with no key, a nil root,
-or an unknown role color is a marshal error. Nil children are omitted.
+or an unknown role color is a marshal error. Nil children are omitted, except in a `GridRow`, where
+they become spacers that keep the cell empty.
 
 Decoding is strict: unknown or duplicate fields, fields that don't apply to the node's type
 (such as `gap` on a `grid`, which has `row_gap` and `col_gap`), field names that differ in case,
@@ -473,6 +479,9 @@ node, err = t.Execute(ctx, data, cfg)
 Template output is XML-escaped automatically, so data like `AT&T` or `</text>` is inserted as
 text and can't inject markup. Pipe a value to `raw` (`{{.Snippet | raw}}`) to insert XML as is.
 
+A key missing from a map in the data is an error, so a misspelled name doesn't end up on the
+display. That includes `{{if .Note}}`; test an optional key with `{{if index . "Note"}}`.
+
 Execution stops when `ctx` is done, checked as output is written, on each `range` iteration,
 and each time a template starts, so loops and recursion that print nothing still stop. Output
 is limited to `xmlscene.MaxTemplateOutput` (4 MiB). The strings that `print`, `printf`,
@@ -507,7 +516,7 @@ env := &starlarkplugin.Environment{}
 p, err := env.Load(ctx, "weather.star", cfg, loc) // loc sets the zone for now(); nil = UTC
 
 node, err := p.Render(ctx, map[string]any{"city": "Portland", "temp": 72.4, "items": items})
-img, err := c.Render(ctx, node, demy.ColorModeDefault)
+img, err := c.Render(ctx, node)
 ```
 
 Use `Environment.AddBuiltin`, `AddValue`, and `AddModule` to expose Go functions to scripts.
@@ -517,9 +526,14 @@ Use `Environment.AddBuiltin`, `AddValue`, and `AddModule` to expose Go functions
 pointers, `json.Number`, and `time.Time` (as a `now()`-style time value); map keys are sorted
 so iteration order is stable. Data may nest at most 100 levels and hold at most 262144 values
 (a value reached through several references counts once per reference); cyclic data is an
-error. `ToStarlark` applies the same limits. Set `Environment.Now` to fix the time `now()` returns.
+error. `ToStarlark` applies the same limits.
 
-Builtins reject unknown keyword arguments, wrong argument types, unknown enum names (such as
+Containers accept `None`, which they skip, so `Text(note) if note else None` works, and lists,
+tuples, and other iterables, whose items they add. In a `GridRow`, `None` leaves the cell empty.
+Set `Environment.Now` to fix the time `now()` returns.
+
+Builtins reject unknown keyword arguments, wrong argument types, options that don't apply (such as
+`Box(Gap(4))`), unknown enum names (such as
 `weight="semibold"`), numbers outside [0, 32768] (every numeric argument is a size, gap, or
 weight), and `Style(base=)` names missing from `Config.Styles`. Errors from `Load` and
 `Render` start with the script position that failed, such as `t.star:2:17: Frame: w +Inf out
@@ -548,7 +562,7 @@ Globals:
 | Layout | `VStack`, `HStack`, `ZStack`, `Box`, `Frame`, `Spacer`, `Weighted(weight, child)`, `Divider(size=, color=)`, `Grid`, `GridRow` |
 | Widgets | `Text(s, style_or_class...)`, `ImageKey`, `Barcode` |
 | Style | `Style(base=, font=, size=, weight=, color=, align=, line_height=, max_lines=, overflow=)` (`base=` copies a `Config.Styles` entry for the other fields to override; `max_lines=-1` is unlimited); `Class(name)` |
-| Options | `Gap`, `Padding`, `Background`, `Border`, `CornerRadius`, `Children`, `Clip`, `Columns`, `Rows`, `RowGap`, `ColGap` |
+| Options | `Gap`, `Padding`, `Background`, `Border(width, color?)`, `CornerRadius`, `Children`, `Clip`, `Columns`, `Rows`, `RowGap`, `ColGap` |
 | Grid tracks | `GridFixed`, `GridAuto`, `GridFr` |
 | Alignment | `AlignStart`, `AlignCenter`, `AlignEnd`, `AlignBaseline`; `ZAlignTopLeading` … `ZAlignBottomTrailing` |
 | Images | `ImageFit`, `ImageFill`, `ImageStretch`, `FloydSteinberg`, `Atkinson` |

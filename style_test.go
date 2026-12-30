@@ -10,7 +10,7 @@ import (
 
 func TestStyleOverridesBackToDefaults(t *testing.T) {
 	cfg := &Config{
-		Fonts:            map[string]*FontFamily{"sans": MustLoadFontBytes("sans", goregular.TTF)},
+		Fonts:            map[string]*FontFamily{"sans": MustLoadFontBytes(goregular.TTF)},
 		DefaultTextStyle: Style{Font: "sans", Size: 12},
 		Styles: map[string]Style{
 			"h": {Weight: FontBold, Align: TextAlignCenter, MaxLines: 2, Overflow: TextOverflowEllipsis},
@@ -40,7 +40,7 @@ func TestStyleOverridesBackToDefaults(t *testing.T) {
 }
 
 func TestFaceSelection(t *testing.T) {
-	ff := MustLoadFontBytes("sans", goregular.TTF)
+	ff := MustLoadFontBytes(goregular.TTF)
 	regular := ff.faces[FontRegular]
 	if fs := ff.face(FontInherit); fs.face != regular || fs.fauxBold != 0 || fs.fauxItalic != 0 {
 		t.Errorf("inherit: %+v, want plain regular", fs)

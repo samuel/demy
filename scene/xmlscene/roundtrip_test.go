@@ -69,7 +69,9 @@ func FuzzRoundTripJSON(f *testing.F) {
 		if err != nil {
 			t.Fatalf("JSON unmarshal: %v\n%s", err, j)
 		}
-		if !reflect.DeepEqual(n, n2) || !reflect.DeepEqual(styles, styles2) {
+		// An empty <styles> decodes to an empty map, which JSON omits.
+		sameStyles := reflect.DeepEqual(styles, styles2) || len(styles) == 0 && len(styles2) == 0
+		if !reflect.DeepEqual(n, n2) || !sameStyles {
 			t.Fatalf("JSON round trip changed the scene\nXML:  %#v %#v\nJSON: %#v %#v\n%s", n, styles, n2, styles2, j)
 		}
 		x2, err := xmlscene.MarshalScene(n2, styles2)

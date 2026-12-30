@@ -8,7 +8,7 @@ import (
 )
 
 // children returns count nodes made by f.
-func children(count int, f func() Node) Option {
+func children(count int, f func() Node) ChildrenOption {
 	nodes := make([]Node, count)
 	for i := range nodes {
 		nodes[i] = f()
@@ -61,7 +61,7 @@ func TestNodeBudgetUnclippedBox(t *testing.T) {
 
 func TestTextBudget(t *testing.T) {
 	cfg := &Config{
-		Fonts:            map[string]*FontFamily{"sans": MustLoadFontBytes("sans", goregular.TTF)},
+		Fonts:            map[string]*FontFamily{"sans": MustLoadFontBytes(goregular.TTF)},
 		DefaultTextStyle: Style{Font: "sans", Size: 12},
 	}
 	texts := func(count, size int) Node {

@@ -45,7 +45,7 @@ func TestDividerRoleColor(t *testing.T) {
 
 // clipBox returns a 20px-wide grid cell holding a Box whose red child is 60px wide.
 func clipBox(clip bool) demy.Node {
-	opts := []demy.Option{
+	opts := []demy.BoxOption{
 		demy.Frame(60, 10, demy.Box(demy.Background(testRed), demy.Frame(60, 10))),
 	}
 	if clip {

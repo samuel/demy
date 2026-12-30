@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -135,5 +136,22 @@ func BenchmarkTemplateExecute(b *testing.B) {
 		if _, err := tmpl.Execute(b.Context(), data, demy.Config{}); err != nil {
 			b.Fatal(err)
 		}
+	}
+}
+
+// TestTemplateMissingKey checks that a key missing from the data is an error,
+// and that index tests for optional keys.
+func TestTemplateMissingKey(t *testing.T) {
+	data := map[string]any{"Title": "x"}
+	_, err := xmlscene.Execute(t.Context(), []byte(`<text>{{.Titel}}</text>`), data, demy.Config{})
+	if err == nil || !strings.Contains(err.Error(), "Titel") {
+		t.Errorf("err = %v, want an error naming the missing key", err)
+	}
+	n, err := xmlscene.Execute(t.Context(), []byte(`<text>{{if index . "Note"}}note{{else}}{{.Title}}{{end}}</text>`), data, demy.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := n.(*demy.TextNode).Text; got != "x" { //nolint:forcetypeassert // test
+		t.Errorf("text = %q, want %q", got, "x")
 	}
 }

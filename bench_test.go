@@ -52,7 +52,7 @@ func dashboard() demy.Node {
 }
 
 func BenchmarkRenderDashboard(b *testing.B) {
-	fonts := map[string]*demy.FontFamily{"sans": demy.MustLoadFontBytes("sans", goregular.TTF)}
+	fonts := map[string]*demy.FontFamily{"sans": demy.MustLoadFontBytes(goregular.TTF)}
 	bwry := demy.TRMNLOriginal
 	bwry.Palette = demy.PaletteBWRY
 	for _, preset := range []struct {
@@ -87,9 +87,9 @@ func textPage() demy.Node {
 // BenchmarkRenderText renders textPage on TRMNL Original, with a font that has
 // no fallbacks and one with a fallback that is never used.
 func BenchmarkRenderText(b *testing.B) {
-	sans := demy.MustLoadFontBytes("sans", goregular.TTF)
-	unused := demy.MustLoadFontBytes("sans", goregular.TTF)
-	hebrew, err := demy.LoadFontFile("hebrew", "testdata/fonts/NotoSansHebrew-subset.ttf")
+	sans := demy.MustLoadFontBytes(goregular.TTF)
+	unused := demy.MustLoadFontBytes(goregular.TTF)
+	hebrew, err := demy.LoadFontFile("testdata/fonts/NotoSansHebrew-subset.ttf")
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -120,7 +120,7 @@ func BenchmarkRenderText(b *testing.B) {
 // BenchmarkRenderDashboard/Original and BenchmarkRenderText.
 func BenchmarkRenderParallel(b *testing.B) {
 	cfg := demy.TRMNLOriginal
-	cfg.Fonts = map[string]*demy.FontFamily{"sans": demy.MustLoadFontBytes("sans", goregular.TTF)}
+	cfg.Fonts = map[string]*demy.FontFamily{"sans": demy.MustLoadFontBytes(goregular.TTF)}
 	c := demy.MustNew(cfg)
 	for _, scene := range []struct {
 		name string
@@ -157,7 +157,7 @@ func BenchmarkRenderNested(b *testing.B) {
 		}},
 	}
 	cfg := demy.TRMNLOriginal
-	cfg.Fonts = map[string]*demy.FontFamily{"sans": demy.MustLoadFontBytes("sans", goregular.TTF)}
+	cfg.Fonts = map[string]*demy.FontFamily{"sans": demy.MustLoadFontBytes(goregular.TTF)}
 	c := demy.MustNew(cfg)
 	for _, w := range wraps {
 		b.Run(w.name, func(b *testing.B) {

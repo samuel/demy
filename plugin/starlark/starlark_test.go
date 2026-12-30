@@ -12,7 +12,7 @@ import (
 )
 
 func TestRenderBasic(t *testing.T) {
-	sans := demy.MustLoadFontBytes("sans", goregular.TTF)
+	sans := demy.MustLoadFontBytes(goregular.TTF)
 	cfg := demy.TRMNLOriginal
 	cfg.Fonts = map[string]*demy.FontFamily{"sans": sans}
 	cfg.DefaultTextStyle = demy.Style{Font: "sans", Size: 12}
@@ -70,7 +70,7 @@ func TestRenderLayoutVariants(t *testing.T) {
 	cfg := demy.TRMNLOriginal
 	cfg.DefaultTextStyle = demy.Style{Font: "sans", Size: 12}
 	cfg.Fonts = map[string]*demy.FontFamily{
-		"sans": demy.MustLoadFontBytes("sans", goregular.TTF),
+		"sans": demy.MustLoadFontBytes(goregular.TTF),
 	}
 
 	script := []byte(`
@@ -112,7 +112,7 @@ def render(data):
 func TestStylesDict(t *testing.T) {
 	cfg := demy.TRMNLOriginal
 	cfg.Fonts = map[string]*demy.FontFamily{
-		"sans": demy.MustLoadFontBytes("sans", goregular.TTF),
+		"sans": demy.MustLoadFontBytes(goregular.TTF),
 	}
 	cfg.DefaultTextStyle = demy.Style{Font: "sans", Size: 12}
 
@@ -171,7 +171,7 @@ def render(data):
 func TestGridBuiltins(t *testing.T) {
 	cfg := demy.TRMNLOriginal
 	cfg.Fonts = map[string]*demy.FontFamily{
-		"sans": demy.MustLoadFontBytes("sans", goregular.TTF),
+		"sans": demy.MustLoadFontBytes(goregular.TTF),
 	}
 	cfg.DefaultTextStyle = demy.Style{Font: "sans", Size: 12}
 
@@ -269,7 +269,7 @@ func TestRenderBadReturnType(t *testing.T) {
 func TestAddBuiltin(t *testing.T) {
 	cfg := demy.TRMNLOriginal
 	cfg.Fonts = map[string]*demy.FontFamily{
-		"sans": demy.MustLoadFontBytes("sans", goregular.TTF),
+		"sans": demy.MustLoadFontBytes(goregular.TTF),
 	}
 	cfg.DefaultTextStyle = demy.Style{Font: "sans", Size: 12}
 
@@ -306,7 +306,7 @@ def render(data):
 func TestAddModule(t *testing.T) {
 	cfg := demy.TRMNLOriginal
 	cfg.Fonts = map[string]*demy.FontFamily{
-		"sans": demy.MustLoadFontBytes("sans", goregular.TTF),
+		"sans": demy.MustLoadFontBytes(goregular.TTF),
 	}
 	cfg.DefaultTextStyle = demy.Style{Font: "sans", Size: 12}
 
@@ -341,7 +341,7 @@ def render(data):
 func TestContextPropagation(t *testing.T) {
 	cfg := demy.TRMNLOriginal
 	cfg.Fonts = map[string]*demy.FontFamily{
-		"sans": demy.MustLoadFontBytes("sans", goregular.TTF),
+		"sans": demy.MustLoadFontBytes(goregular.TTF),
 	}
 	cfg.DefaultTextStyle = demy.Style{Font: "sans", Size: 12}
 
@@ -377,7 +377,7 @@ def render(data):
 func TestGridRowBuiltin(t *testing.T) {
 	cfg := demy.TRMNLOriginal
 	cfg.Fonts = map[string]*demy.FontFamily{
-		"sans": demy.MustLoadFontBytes("sans", goregular.TTF),
+		"sans": demy.MustLoadFontBytes(goregular.TTF),
 	}
 	cfg.DefaultTextStyle = demy.Style{Font: "sans", Size: 12}
 

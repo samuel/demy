@@ -152,3 +152,29 @@ func TestAllowedFieldsZero(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// TestGridRowNilCell checks that a nil cell in a row keeps its place.
+func TestGridRowNilCell(t *testing.T) {
+	g := demy.Grid(demy.Columns(demy.GridAuto(), demy.GridAuto()), demy.GridRow(nil, demy.Text("b")), nilText())
+	data, err := jsonscene.Marshal(g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := jsonscene.Unmarshal(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	children := n.(*demy.GridNode).Children //nolint:forcetypeassert // test
+	if len(children) != 1 {
+		t.Fatalf("%d grid children, want only the row", len(children))
+	}
+	cells := children[0].(*demy.GridRowNode).Children //nolint:forcetypeassert // test
+	if len(cells) != 2 {
+		t.Fatalf("%d cells, want 2", len(cells))
+	}
+	if _, ok := cells[0].(*demy.SpacerNode); !ok {
+		t.Errorf("first cell = %T, want an empty *SpacerNode", cells[0])
+	}
+}
+
+func nilText() *demy.TextNode { return nil }

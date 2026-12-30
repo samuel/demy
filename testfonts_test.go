@@ -10,7 +10,7 @@ func TestTestFonts(t *testing.T) {
 		"NotoSansArabic-subset.ttf":   "مرحبا 12",
 		"NotoSansSymbols2-subset.ttf": "☀☁☂✓✔🔒🌡",
 	} {
-		ff, err := LoadFontFile(file, "testdata/fonts/"+file)
+		ff, err := LoadFontFile("testdata/fonts/" + file)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -82,6 +82,19 @@ func (s FontStyle) normalized() FontStyle {
 	return s
 }
 
+// check reports an error for an unknown weight or flag.
+func (s FontStyle) check() error {
+	return checkEnum("font style", s&^FontItalic, FontBlack)
+}
+
+// checkEnum reports an error unless v is in [0, last].
+func checkEnum[T ~int](what string, v, last T) error {
+	if v < 0 || v > last {
+		return fmt.Errorf("demy: unknown %s %d", what, int(v))
+	}
+	return nil
+}
+
 // fauxWeight is the outline offset, as a fraction of the em, that
 // synthesizes s's weight from a Regular face.
 func (s FontStyle) fauxWeight() float64 {
@@ -115,10 +128,9 @@ func (s FontStyle) italic() bool { return s&FontItalic != 0 }
 // A FontFamily may be shared by concurrent renders and canvases. Add all of its
 // styles and fallbacks before the first Render that uses it: AddStyle,
 // AddStyleBDF, and AddFallback are not safe to call while a render may be
-// reading the family. Create one with a Load
-// function; a zero value is not usable and rendering text with it is an error.
+// reading the family. Create one with a Load function; a zero value is not
+// usable and rendering text with it is an error.
 type FontFamily struct {
-	name string
 	// faces holds one vector face per style; non-nil marks a vector family.
 	faces map[FontStyle]*font.Face
 	// bitmap holds one font per style; non-nil marks a bitmap family.
@@ -158,17 +170,17 @@ func (ff *FontFamily) bitmapVariant(style FontStyle) *bitmapFont {
 }
 
 // LoadFontFile loads a TTF or OTF file as the Regular style of a new family.
-func LoadFontFile(name, path string) (*FontFamily, error) {
+func LoadFontFile(path string) (*FontFamily, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
-	return LoadFontBytes(name, data)
+	return LoadFontBytes(data)
 }
 
 // MustLoadFontFile loads a font file and panics on error.
-func MustLoadFontFile(name, path string) *FontFamily {
-	f, err := LoadFontFile(name, path)
+func MustLoadFontFile(path string) *FontFamily {
+	f, err := LoadFontFile(path)
 	if err != nil {
 		panic(err)
 	}
@@ -176,13 +188,13 @@ func MustLoadFontFile(name, path string) *FontFamily {
 }
 
 // LoadFontBytes loads TrueType or OpenType bytes as the Regular style of a new
-// family, e.g. LoadFontBytes("go", goregular.TTF).
-func LoadFontBytes(name string, data []byte) (*FontFamily, error) {
+// family, e.g. LoadFontBytes(goregular.TTF).
+func LoadFontBytes(data []byte) (*FontFamily, error) {
 	face, err := parseFont(data)
 	if err != nil {
 		return nil, err
 	}
-	return &FontFamily{name: name, faces: map[FontStyle]*font.Face{FontRegular: face}}, nil
+	return &FontFamily{faces: map[FontStyle]*font.Face{FontRegular: face}}, nil
 }
 
 // parseFont parses a TrueType or OpenType font, or the first font of a
@@ -199,8 +211,8 @@ func parseFont(data []byte) (*font.Face, error) {
 }
 
 // MustLoadFontBytes loads a font from bytes and panics on error.
-func MustLoadFontBytes(name string, data []byte) *FontFamily {
-	f, err := LoadFontBytes(name, data)
+func MustLoadFontBytes(data []byte) *FontFamily {
+	f, err := LoadFontBytes(data)
 	if err != nil {
 		panic(err)
 	}
@@ -217,6 +229,9 @@ func (ff *FontFamily) AddStyle(data []byte, style FontStyle) error {
 	if ff.isBitmap() {
 		return errors.New("demy: cannot add a vector style to a bitmap font family")
 	}
+	if err := style.check(); err != nil {
+		return err
+	}
 	face, err := parseFont(data)
 	if err != nil {
 		return err
@@ -231,17 +246,17 @@ func (ff *FontFamily) AddStyle(data []byte, style FontStyle) error {
 // Bitmap fonts render without antialiasing at their native pixel size times
 // the integer display scale; Style.Size is ignored. Bitmap text is composited
 // after quantization, so it always draws on top of other content.
-func LoadBDFBytes(name string, data []byte) (*FontFamily, error) {
+func LoadBDFBytes(data []byte) (*FontFamily, error) {
 	bf, err := parseBDF(data)
 	if err != nil {
 		return nil, err
 	}
-	return &FontFamily{name: name, bitmap: map[FontStyle]*bitmapFont{FontRegular: bf}}, nil
+	return &FontFamily{bitmap: map[FontStyle]*bitmapFont{FontRegular: bf}}, nil
 }
 
 // MustLoadBDFBytes loads a BDF bitmap font and panics on error.
-func MustLoadBDFBytes(name string, data []byte) *FontFamily {
-	f, err := LoadBDFBytes(name, data)
+func MustLoadBDFBytes(data []byte) *FontFamily {
+	f, err := LoadBDFBytes(data)
 	if err != nil {
 		panic(err)
 	}
@@ -249,17 +264,17 @@ func MustLoadBDFBytes(name string, data []byte) *FontFamily {
 }
 
 // LoadBDFFile loads a BDF bitmap font from a file path.
-func LoadBDFFile(name, path string) (*FontFamily, error) {
+func LoadBDFFile(path string) (*FontFamily, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
-	return LoadBDFBytes(name, data)
+	return LoadBDFBytes(data)
 }
 
 // MustLoadBDFFile loads a BDF bitmap font from a file and panics on error.
-func MustLoadBDFFile(name, path string) *FontFamily {
-	f, err := LoadBDFFile(name, path)
+func MustLoadBDFFile(path string) *FontFamily {
+	f, err := LoadBDFFile(path)
 	if err != nil {
 		panic(err)
 	}
@@ -275,6 +290,9 @@ func (ff *FontFamily) AddStyleBDF(data []byte, style FontStyle) error {
 	}
 	if !ff.isBitmap() {
 		return errors.New("demy: cannot add a bitmap style to a vector font family")
+	}
+	if err := style.check(); err != nil {
+		return err
 	}
 	bf, err := parseBDF(data)
 	if err != nil {
@@ -428,7 +446,7 @@ const (
 	ImageStretch                   // stretch to fill exactly
 )
 
-func (ImageScale) demyOption() {}
+func (ImageScale) imageOption() {}
 
 // Alignment is the cross-axis alignment for HStack and VStack.
 type Alignment int
@@ -444,7 +462,7 @@ const (
 	AlignBaseline
 )
 
-func (Alignment) demyOption() {}
+func (Alignment) stackOption() {}
 
 // ZAlignment is the 9-position alignment for ZStack children.
 type ZAlignment int
@@ -461,7 +479,7 @@ const (
 	ZAlignBottomTrailing                   // 8
 )
 
-func (ZAlignment) demyOption() {}
+func (ZAlignment) zstackOption() {}
 
 // ColorMode selects the format of the rendered image.
 type ColorMode int
@@ -473,6 +491,8 @@ const (
 	Paletted                          // quantized to Config.Palette (*image.Paletted)
 )
 
+func (ColorMode) renderOption() {}
+
 // Dither selects the dithering algorithm used when quantizing to
 // Config.Palette.
 type Dither int
@@ -483,25 +503,77 @@ const (
 	Atkinson
 )
 
-func (Dither) demyOption() {}
+func (Dither) imageOption()  {}
+func (Dither) renderOption() {}
 
 // --- Interfaces ---
 
-// Node is an element of a render tree. All node constructors return a Node.
-// The interface is sealed to this package.
+// Node is an element of a render tree. A node can be passed as a child to any
+// container constructor. The interface is sealed to this package.
 type Node interface {
+	ChildrenOption
 	demyNode()
 }
 
-// Option is implemented by layout options (Gap, Padding, Alignment, …) and by
-// every node type, so children can be passed inline to container constructors.
-// The interface is sealed to this package.
-type Option interface {
-	demyOption()
-}
+// The option interfaces below say which constructor takes which options, so
+// passing one that doesn't apply, such as Box(Gap(4)), doesn't compile. They
+// are sealed to this package.
+type (
+	// StackOption is an option for VStack and HStack: Gap, Padding, an
+	// Alignment, Children, or a Node.
+	StackOption interface{ stackOption() }
+	// ZStackOption is an option for ZStack: a ZAlignment, Children, or a Node.
+	ZStackOption interface{ zstackOption() }
+	// BoxOption is an option for Box: Padding, Border, Background,
+	// CornerRadius, Clip, Children, or a Node.
+	BoxOption interface{ boxOption() }
+	// FrameOption is an option for Frame: Children or a Node.
+	FrameOption interface{ frameOption() }
+	// GridOption is an option for Grid: Columns, Rows, Gap, RowGap, ColGap,
+	// Padding, Children, or a Node.
+	GridOption interface{ gridOption() }
+	// DividerOption is an option for Divider: DividerSize or DividerColor.
+	DividerOption interface{ dividerOption() }
+	// ImageOption is an option for Image and ImageKey: an ImageScale or Dither.
+	ImageOption interface{ imageOption() }
+	// BarcodeOption is an option for Barcode: a BarcodeType or ECLevel.
+	BarcodeOption interface{ barcodeOption() }
+	// RenderOption is an option for Canvas.Render: a ColorMode or Dither.
+	RenderOption interface{ renderOption() }
 
-// TextOption is implemented by Style and StyleClass. It is distinct from
-// Option so text styles cannot be passed to layout containers.
+	// GapOption is the result of Gap.
+	GapOption interface {
+		StackOption
+		GridOption
+	}
+	// PaddingOption is the result of Padding.
+	PaddingOption interface {
+		StackOption
+		BoxOption
+		GridOption
+	}
+	// ChildrenOption is implemented by every Node and the result of Children.
+	// Every container takes it.
+	ChildrenOption interface {
+		StackOption
+		ZStackOption
+		BoxOption
+		FrameOption
+		GridOption
+	}
+)
+
+// nodeBase makes the type that embeds it a Node.
+type nodeBase struct{}
+
+func (*nodeBase) demyNode()     {}
+func (*nodeBase) stackOption()  {}
+func (*nodeBase) zstackOption() {}
+func (*nodeBase) boxOption()    {}
+func (*nodeBase) frameOption()  {}
+func (*nodeBase) gridOption()   {}
+
+// TextOption is an option for Text: a Style or StyleClass.
 type TextOption interface {
 	demyTextOption()
 }
@@ -567,39 +639,35 @@ func resolveColor(c color.Color, roles Roles) (color.Color, error) {
 
 // VStackNode lays children out vertically.
 type VStackNode struct {
+	nodeBase
 	Gap      float64
 	Padding  float64
 	Align    Alignment
 	Children []Node
 }
-
-func (*VStackNode) demyNode()   {}
-func (*VStackNode) demyOption() {}
 
 // HStackNode lays children out horizontally.
 type HStackNode struct {
+	nodeBase
 	Gap      float64
 	Padding  float64
 	Align    Alignment
 	Children []Node
 }
 
-func (*HStackNode) demyNode()   {}
-func (*HStackNode) demyOption() {}
-
 // ZStackNode layers children on top of each other.
 type ZStackNode struct {
+	nodeBase
 	Align    ZAlignment
 	Children []Node
 }
 
-func (*ZStackNode) demyNode()   {}
-func (*ZStackNode) demyOption() {}
-
 // BoxNode is a container with optional background, border, corner radius, and padding.
 // When Clip is set, children are clipped to the box's rectangular bounds; corner
-// radius does not affect clipping.
+// radius does not affect clipping. A nil BorderColor uses the foreground role
+// color.
 type BoxNode struct {
+	nodeBase
 	Padding      float64
 	BorderWidth  float64
 	BorderColor  color.Color
@@ -609,27 +677,20 @@ type BoxNode struct {
 	Children     []Node
 }
 
-func (*BoxNode) demyNode()   {}
-func (*BoxNode) demyOption() {}
-
 // FrameNode sizes its children to exactly Width×Height logical pixels and clips
 // them to that area.
 type FrameNode struct {
+	nodeBase
 	Width    float64
 	Height   float64
 	Children []Node
 }
 
-func (*FrameNode) demyNode()   {}
-func (*FrameNode) demyOption() {}
-
 // SpacerNode fills remaining space in a stack. A Weight of 0 is treated as 1.
 type SpacerNode struct {
+	nodeBase
 	Weight float64
 }
-
-func (*SpacerNode) demyNode()   {}
-func (*SpacerNode) demyOption() {}
 
 // WeightedNode gives its child a share of the enclosing stack's remaining space
 // in proportion to Weight (0 is treated as 1). Weighted nodes and spacers share
@@ -643,54 +704,46 @@ func (*SpacerNode) demyOption() {}
 //	    demy.Weighted(2, child3),
 //	)
 type WeightedNode struct {
+	nodeBase
 	Weight float64
 	Child  Node
 }
-
-func (*WeightedNode) demyNode()   {}
-func (*WeightedNode) demyOption() {}
 
 // DividerNode draws a rule, horizontal in a VStack and vertical in an HStack.
 // Size is the thickness in logical pixels (0 means 1). A nil Color uses the
 // muted role color.
 type DividerNode struct {
+	nodeBase
 	Color color.Color
 	Size  float64
 }
-
-func (*DividerNode) demyNode()   {}
-func (*DividerNode) demyOption() {}
 
 // TextNode renders a string. The effective style is Config.DefaultTextStyle,
 // overlaid by the Class style, then by the non-zero fields of Style. Rendering
 // fails if the effective style has no loaded font, or no size for a vector font.
 type TextNode struct {
+	nodeBase
 	Text  string
 	Class StyleClass
 	Style Style
 }
-
-func (*TextNode) demyNode()   {}
-func (*TextNode) demyOption() {}
 
 // ImageNode renders an image. Set Image directly, or Key to reference an image
 // in Config.Images (required when the tree is serialized). Rendering fails if
 // there is no image, or its bounds are empty, wider or taller than 16384
 // pixels, or larger than 2²⁶ pixels (which rejects image.Uniform).
 type ImageNode struct {
+	nodeBase
 	Image  image.Image
 	Key    string
 	Scale  ImageScale
 	Dither Dither // if set, overrides the Render dithering algorithm within this image
 }
 
-func (*ImageNode) demyNode()   {}
-func (*ImageNode) demyOption() {}
-
 // BarcodeType selects the barcode encoding format.
 type BarcodeType int
 
-func (BarcodeType) demyOption() {}
+func (BarcodeType) barcodeOption() {}
 
 const (
 	BarcodeTypeQR BarcodeType = iota // QR code (default)
@@ -700,27 +753,25 @@ const (
 // damage but reduce data capacity.
 type ECLevel int
 
-func (ECLevel) demyOption() {}
+func (ECLevel) barcodeOption() {}
 
 const (
-	ECLevelLow      ECLevel = iota // ~7% recovery
-	ECLevelMedium                  // ~15% recovery
+	ECLevelMedium   ECLevel = iota // ~15% recovery (default)
+	ECLevelLow                     // ~7% recovery
 	ECLevelQuartile                // ~25% recovery
 	ECLevelHigh                    // ~30% recovery
 )
 
-// BarcodeNode renders a barcode. The Barcode constructor defaults to
-// BarcodeTypeQR with ECLevelMedium. A QR code is drawn with the white margin of
+// BarcodeNode renders a barcode. The zero Type and ECLevel are BarcodeTypeQR and
+// ECLevelMedium. A QR code is drawn with the white margin of
 // 4 modules on each side that scanners need. Rendering fails if the barcode's
 // space is too small for one physical pixel per module, including the margin.
 type BarcodeNode struct {
+	nodeBase
 	Content string
 	Type    BarcodeType
 	ECLevel ECLevel
 }
-
-func (*BarcodeNode) demyNode()   {}
-func (*BarcodeNode) demyOption() {}
 
 type gridTrackKind uint8
 
@@ -770,6 +821,7 @@ func GridFr(weight float64) GridTrack { return GridTrack{kind: gridTrackFr, weig
 // When Rows is empty every row is GridAuto; otherwise the grid has len(Rows)
 // rows and children beyond the last cell are dropped.
 type GridNode struct {
+	nodeBase
 	Columns  []GridTrack // number of columns is len(Columns)
 	Rows     []GridTrack
 	RowGap   float64
@@ -778,22 +830,18 @@ type GridNode struct {
 	Children []Node
 }
 
-func (*GridNode) demyNode()   {}
-func (*GridNode) demyOption() {}
-
-// GridRowNode groups cells for readability within a GridNode. Its children are
-// spliced into the grid's cell list in place, so it does not force a row
-// break. Bare cells and GridRow children may be mixed.
+// GridRowNode is one row of cells in a GridNode. It always starts a new row, and
+// the cell after it starts another. Cells missing from the end of the row, and
+// nil children, are left empty; more children than columns is an error. Bare
+// cells and GridRow children may be mixed.
 type GridRowNode struct {
+	nodeBase
 	Children []Node
 }
 
-func (*GridRowNode) demyNode()   {}
-func (*GridRowNode) demyOption() {}
-
 // Grid creates a grid. Options: Columns (required), Rows, Gap, RowGap, ColGap,
 // Padding, child Nodes, Children. Gap sets both gaps; RowGap and ColGap set one.
-func Grid(opts ...Option) *GridNode {
+func Grid(opts ...GridOption) *GridNode {
 	n := &GridNode{}
 	for _, opt := range opts {
 		switch v := opt.(type) {
@@ -816,15 +864,15 @@ func Grid(opts ...Option) *GridNode {
 	return n
 }
 
-// GridRow groups cells within a Grid. See GridRowNode.
+// GridRow puts children in a row of their own within a Grid. See GridRowNode.
 func GridRow(children ...Node) *GridRowNode {
 	return &GridRowNode{Children: children}
 }
 
 // Barcode renders content as a barcode. Options: BarcodeType (default
 // BarcodeTypeQR), ECLevel (default ECLevelMedium).
-func Barcode(content string, opts ...Option) *BarcodeNode {
-	n := &BarcodeNode{Content: content, ECLevel: ECLevelMedium}
+func Barcode(content string, opts ...BarcodeOption) *BarcodeNode {
+	n := &BarcodeNode{Content: content}
 	for _, opt := range opts {
 		switch v := opt.(type) {
 		case BarcodeType:
@@ -840,80 +888,87 @@ func Barcode(content string, opts ...Option) *BarcodeNode {
 
 type gapOpt float64
 
-func (gapOpt) demyOption() {}
+func (gapOpt) stackOption() {}
+func (gapOpt) gridOption()  {}
 
 // Gap sets the spacing between children of a stack or grid, in logical pixels.
-func Gap(px float64) Option { return gapOpt(px) }
+func Gap(px float64) GapOption { return gapOpt(px) }
 
 type paddingOpt float64
 
-func (paddingOpt) demyOption() {}
+func (paddingOpt) stackOption() {}
+func (paddingOpt) boxOption()   {}
+func (paddingOpt) gridOption()  {}
 
 // Padding sets the inset of a stack, box, or grid, in logical pixels.
-func Padding(px float64) Option { return paddingOpt(px) }
+func Padding(px float64) PaddingOption { return paddingOpt(px) }
 
 type borderOpt struct {
 	width float64
 	color color.Color
 }
 
-func (borderOpt) demyOption() {}
+func (borderOpt) boxOption() {}
 
-// Border sets a Box border.
-func Border(width float64, c color.Color) Option { return borderOpt{width, c} }
+// Border sets a Box border. A nil color uses the foreground role color.
+func Border(width float64, c color.Color) BoxOption { return borderOpt{width, c} }
 
 type backgroundOpt struct{ color color.Color }
 
-func (backgroundOpt) demyOption() {}
+func (backgroundOpt) boxOption() {}
 
 // Background sets a Box fill color.
-func Background(c color.Color) Option { return backgroundOpt{c} }
+func Background(c color.Color) BoxOption { return backgroundOpt{c} }
 
 type cornerRadiusOpt float64
 
-func (cornerRadiusOpt) demyOption() {}
+func (cornerRadiusOpt) boxOption() {}
 
 // CornerRadius sets a Box corner radius, in logical pixels.
-func CornerRadius(px float64) Option { return cornerRadiusOpt(px) }
+func CornerRadius(px float64) BoxOption { return cornerRadiusOpt(px) }
 
 type clipOpt struct{}
 
-func (clipOpt) demyOption() {}
+func (clipOpt) boxOption() {}
 
 // Clip clips a Box's children to its bounds.
-var Clip Option = clipOpt{} //nolint:gochecknoglobals
+var Clip BoxOption = clipOpt{} //nolint:gochecknoglobals
 
 type columnsOpt []GridTrack
 
-func (columnsOpt) demyOption() {}
+func (columnsOpt) gridOption() {}
 
 type rowsOpt []GridTrack
 
-func (rowsOpt) demyOption() {}
+func (rowsOpt) gridOption() {}
 
 type rowGapOpt float64
 
-func (rowGapOpt) demyOption() {}
+func (rowGapOpt) gridOption() {}
 
 type colGapOpt float64
 
-func (colGapOpt) demyOption() {}
+func (colGapOpt) gridOption() {}
 
 // Columns sets the column tracks of a Grid.
-func Columns(tracks ...GridTrack) Option { return columnsOpt(tracks) }
+func Columns(tracks ...GridTrack) GridOption { return columnsOpt(tracks) }
 
 // Rows sets the row tracks of a Grid.
-func Rows(tracks ...GridTrack) Option { return rowsOpt(tracks) }
+func Rows(tracks ...GridTrack) GridOption { return rowsOpt(tracks) }
 
 // RowGap sets the spacing between Grid rows, in logical pixels.
-func RowGap(px float64) Option { return rowGapOpt(px) }
+func RowGap(px float64) GridOption { return rowGapOpt(px) }
 
 // ColGap sets the spacing between Grid columns, in logical pixels.
-func ColGap(px float64) Option { return colGapOpt(px) }
+func ColGap(px float64) GridOption { return colGapOpt(px) }
 
 type childrenOpt []Node
 
-func (childrenOpt) demyOption() {}
+func (childrenOpt) stackOption()  {}
+func (childrenOpt) zstackOption() {}
+func (childrenOpt) boxOption()    {}
+func (childrenOpt) frameOption()  {}
+func (childrenOpt) gridOption()   {}
 
 // Children passes a slice of nodes as a single option:
 //
@@ -921,13 +976,14 @@ func (childrenOpt) demyOption() {}
 //
 // Nil children, including typed nil pointers such as a nil *TextNode, are
 // skipped when the tree is rendered, in every container. In a Grid a skipped
-// child takes no cell, so later children move up one cell.
-func Children(nodes ...Node) Option { return childrenOpt(nodes) }
+// child takes no cell, so later children move up one cell; in a GridRow a nil
+// child leaves its cell empty.
+func Children(nodes ...Node) ChildrenOption { return childrenOpt(nodes) }
 
 // appendChildren appends opts that are Node or childrenOpt values to dst.
-func appendChildren(dst []Node, opts []Option) []Node {
+func appendChildren[O any](dst []Node, opts []O) []Node {
 	for _, opt := range opts {
-		switch v := opt.(type) {
+		switch v := any(opt).(type) {
 		case childrenOpt:
 			dst = append(dst, []Node(v)...)
 		case Node:
@@ -940,7 +996,7 @@ func appendChildren(dst []Node, opts []Option) []Node {
 // --- Constructor functions ---
 
 // VStack creates a vertical stack. Options: Gap, Padding, Alignment, child Nodes, Children.
-func VStack(opts ...Option) *VStackNode {
+func VStack(opts ...StackOption) *VStackNode {
 	n := &VStackNode{}
 	for _, opt := range opts {
 		switch v := opt.(type) {
@@ -957,7 +1013,7 @@ func VStack(opts ...Option) *VStackNode {
 }
 
 // HStack creates a horizontal stack. Options: Gap, Padding, Alignment, child Nodes, Children.
-func HStack(opts ...Option) *HStackNode {
+func HStack(opts ...StackOption) *HStackNode {
 	n := &HStackNode{}
 	for _, opt := range opts {
 		switch v := opt.(type) {
@@ -974,7 +1030,7 @@ func HStack(opts ...Option) *HStackNode {
 }
 
 // ZStack creates a layered stack. Options: ZAlignment, child Nodes, Children.
-func ZStack(opts ...Option) *ZStackNode {
+func ZStack(opts ...ZStackOption) *ZStackNode {
 	n := &ZStackNode{}
 	for _, opt := range opts {
 		if v, ok := opt.(ZAlignment); ok {
@@ -987,7 +1043,7 @@ func ZStack(opts ...Option) *ZStackNode {
 
 // Box creates a styled container. Options: Padding, Background, Border, CornerRadius, Clip,
 // child Nodes, Children.
-func Box(opts ...Option) *BoxNode {
+func Box(opts ...BoxOption) *BoxNode {
 	n := &BoxNode{}
 	for _, opt := range opts {
 		switch v := opt.(type) {
@@ -1009,7 +1065,7 @@ func Box(opts ...Option) *BoxNode {
 }
 
 // Frame sizes its children to exactly w×h logical pixels and clips them.
-func Frame(w, h float64, opts ...Option) *FrameNode {
+func Frame(w, h float64, opts ...FrameOption) *FrameNode {
 	n := &FrameNode{Width: w, Height: h}
 	n.Children = appendChildren(n.Children, opts)
 	return n
@@ -1030,9 +1086,34 @@ func Weighted(weight float64, child Node) *WeightedNode {
 	return &WeightedNode{Weight: weight, Child: child}
 }
 
-// Divider draws a 1px rule in the muted role color, horizontal in a VStack and
-// vertical in an HStack.
-func Divider() *DividerNode { return &DividerNode{} }
+type dividerSizeOpt float64
+
+func (dividerSizeOpt) dividerOption() {}
+
+// DividerSize sets the thickness of a Divider in logical pixels (default 1).
+func DividerSize(px float64) DividerOption { return dividerSizeOpt(px) }
+
+type dividerColorOpt struct{ color color.Color }
+
+func (dividerColorOpt) dividerOption() {}
+
+// DividerColor sets the color of a Divider (default the muted role color).
+func DividerColor(c color.Color) DividerOption { return dividerColorOpt{c} }
+
+// Divider draws a rule, horizontal in a VStack and vertical in an HStack.
+// Options: DividerSize, DividerColor.
+func Divider(opts ...DividerOption) *DividerNode {
+	n := &DividerNode{}
+	for _, opt := range opts {
+		switch v := opt.(type) {
+		case dividerSizeOpt:
+			n.Size = float64(v)
+		case dividerColorOpt:
+			n.Color = v.color
+		}
+	}
+	return n
+}
 
 // Text renders s. Options: Style, StyleClass. See TextNode for how styles
 // combine.
@@ -1050,7 +1131,7 @@ func Text(s string, opts ...TextOption) *TextNode {
 }
 
 // Image renders img. Options: ImageScale (ImageFit, ImageFill, ImageStretch), Dither.
-func Image(img image.Image, opts ...Option) *ImageNode {
+func Image(img image.Image, opts ...ImageOption) *ImageNode {
 	n := &ImageNode{Image: img}
 	for _, opt := range opts {
 		switch v := opt.(type) {
@@ -1065,7 +1146,7 @@ func Image(img image.Image, opts ...Option) *ImageNode {
 
 // ImageKey renders the image stored under key in Config.Images. Use it for
 // trees that are serialized. Options are the same as Image.
-func ImageKey(key string, opts ...Option) *ImageNode {
+func ImageKey(key string, opts ...ImageOption) *ImageNode {
 	n := &ImageNode{Key: key}
 	for _, opt := range opts {
 		switch v := opt.(type) {

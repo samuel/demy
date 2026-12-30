@@ -27,7 +27,7 @@
 //	})
 //	p, err := env.Load(ctx, "display.star", cfg, time.Local)
 //	node, err := p.Render(r.Context(), data)
-//	img, err := canvas.Render(r.Context(), node, demy.ColorModeDefault)
+//	img, err := canvas.Render(r.Context(), node)
 //
 // Module execution and each Render call are limited to Environment.MaxSteps
 // Starlark execution steps (DefaultMaxSteps when zero) and are cancelled when
@@ -59,9 +59,9 @@
 //	              max_lines=-1 is unlimited. size= is ignored for bitmap fonts.
 //	Class:        Class(name) references a named style resolved at render time,
 //	              including styles from the script's own styles dict.
-//	Options:      Gap(px), Padding(px), Background(color), Border(width, color),
-//	              CornerRadius(px), Children(nodes or list), Clip,
-//	              Columns(tracks or list), Rows(tracks or list), RowGap(px), ColGap(px)
+//	Options:      Gap(px), Padding(px), Background(color), Border(width, color?),
+//	              CornerRadius(px), Children(nodes...), Clip,
+//	              Columns(tracks...), Rows(tracks...), RowGap(px), ColGap(px)
 //	Grid tracks:  GridFixed(px), GridAuto(), GridFr(weight)
 //	Alignment:    AlignStart, AlignCenter, AlignEnd, AlignBaseline
 //	ZAlignment:   ZAlignTopLeading, ZAlignTop, ZAlignTopTrailing, ZAlignLeading,
@@ -77,8 +77,12 @@
 //	              .weekday (0=Sun) .weekday_name .timezone .unix and .format(layout),
 //	              where layout is a Go time layout such as "Mon Jan 2 15:04"
 //
-// Builtins reject unknown keyword arguments, wrong argument types, and unknown
-// enum names. Color arguments accept role names ("foreground", "background",
+// Containers, GridRow, Children, Columns, and Rows also accept lists, tuples, and
+// other iterables, and use their items. Containers skip None, and a GridRow
+// leaves its cell empty.
+//
+// Builtins reject unknown keyword arguments, wrong argument types, options that
+// don't apply to the builtin, and unknown enum names. Color arguments accept role names ("foreground", "background",
 // "accent", "muted"; there is no Background color constant because the name is
 // the Background option) or "#rgb", "#rrggbb", "#rrggbbaa" hex strings. Named
 // styles from Config.Styles are also exposed as capitalized globals (e.g. "h1" →
@@ -465,7 +469,11 @@ func (v *nodeValue) Freeze()               {}
 func (v *nodeValue) Truth() sl.Bool        { return sl.True }
 func (v *nodeValue) Hash() (uint32, error) { return 0, errors.New("unhashable: node") }
 
-type optValue struct{ o demy.Option }
+// optValue is a layout option. name is the global that made it.
+type optValue struct {
+	name string
+	o    any
+}
 
 func (v *optValue) String() string        { return fmt.Sprintf("<%T>", v.o) }
 func (v *optValue) Type() string          { return "option" }
@@ -518,10 +526,10 @@ func newEnv(cfg demy.Config, loc *time.Location, now func() time.Time) sl.String
 		"GridAuto":  positional("GridAuto", builtinGridAuto),
 		"GridFr":    positional("GridFr", trackOf(demy.GridFr, "weight")),
 		// Grid layout options
-		"Columns": positional("Columns", tracksOpt(demy.Columns)),
-		"Rows":    positional("Rows", tracksOpt(demy.Rows)),
-		"RowGap":  positional("RowGap", numberOpt(demy.RowGap)),
-		"ColGap":  positional("ColGap", numberOpt(demy.ColGap)),
+		"Columns": positional("Columns", tracksOpt("Columns", demy.Columns)),
+		"Rows":    positional("Rows", tracksOpt("Rows", demy.Rows)),
+		"RowGap":  positional("RowGap", numberOpt("RowGap", demy.RowGap)),
+		"ColGap":  positional("ColGap", numberOpt("ColGap", demy.ColGap)),
 		// Widget constructors
 		"Text":     positional("Text", builtinText),
 		"Class":    positional("Class", builtinClass),
@@ -536,43 +544,43 @@ func newEnv(cfg demy.Config, loc *time.Location, now func() time.Time) sl.String
 			return v, nil
 		}),
 		// Option constructors
-		"Gap":          positional("Gap", numberOpt(demy.Gap)),
-		"Padding":      positional("Padding", numberOpt(demy.Padding)),
-		"CornerRadius": positional("CornerRadius", numberOpt(demy.CornerRadius)),
+		"Gap":          positional("Gap", numberOpt("Gap", demy.Gap)),
+		"Padding":      positional("Padding", numberOpt("Padding", demy.Padding)),
+		"CornerRadius": positional("CornerRadius", numberOpt("CornerRadius", demy.CornerRadius)),
 		"Background":   positional("Background", builtinBackground),
 		"Border":       positional("Border", builtinBorder),
 		"Children":     positional("Children", builtinChildren),
 		// Clip constant
-		"Clip": &optValue{demy.Clip},
+		"Clip": &optValue{"Clip", demy.Clip},
 		// Cross-axis alignment (VStack/HStack)
-		"AlignStart":    &optValue{demy.AlignStart},
-		"AlignCenter":   &optValue{demy.AlignCenter},
-		"AlignEnd":      &optValue{demy.AlignEnd},
-		"AlignBaseline": &optValue{demy.AlignBaseline},
+		"AlignStart":    &optValue{"AlignStart", demy.AlignStart},
+		"AlignCenter":   &optValue{"AlignCenter", demy.AlignCenter},
+		"AlignEnd":      &optValue{"AlignEnd", demy.AlignEnd},
+		"AlignBaseline": &optValue{"AlignBaseline", demy.AlignBaseline},
 		// ZStack positioning
-		"ZAlignTopLeading":     &optValue{demy.ZAlignTopLeading},
-		"ZAlignTop":            &optValue{demy.ZAlignTop},
-		"ZAlignTopTrailing":    &optValue{demy.ZAlignTopTrailing},
-		"ZAlignLeading":        &optValue{demy.ZAlignLeading},
-		"ZAlignCenter":         &optValue{demy.ZAlignCenter},
-		"ZAlignTrailing":       &optValue{demy.ZAlignTrailing},
-		"ZAlignBottomLeading":  &optValue{demy.ZAlignBottomLeading},
-		"ZAlignBottom":         &optValue{demy.ZAlignBottom},
-		"ZAlignBottomTrailing": &optValue{demy.ZAlignBottomTrailing},
+		"ZAlignTopLeading":     &optValue{"ZAlignTopLeading", demy.ZAlignTopLeading},
+		"ZAlignTop":            &optValue{"ZAlignTop", demy.ZAlignTop},
+		"ZAlignTopTrailing":    &optValue{"ZAlignTopTrailing", demy.ZAlignTopTrailing},
+		"ZAlignLeading":        &optValue{"ZAlignLeading", demy.ZAlignLeading},
+		"ZAlignCenter":         &optValue{"ZAlignCenter", demy.ZAlignCenter},
+		"ZAlignTrailing":       &optValue{"ZAlignTrailing", demy.ZAlignTrailing},
+		"ZAlignBottomLeading":  &optValue{"ZAlignBottomLeading", demy.ZAlignBottomLeading},
+		"ZAlignBottom":         &optValue{"ZAlignBottom", demy.ZAlignBottom},
+		"ZAlignBottomTrailing": &optValue{"ZAlignBottomTrailing", demy.ZAlignBottomTrailing},
 		// Image scale
-		"ImageFit":     &optValue{demy.ImageFit},
-		"ImageFill":    &optValue{demy.ImageFill},
-		"ImageStretch": &optValue{demy.ImageStretch},
+		"ImageFit":     &optValue{"ImageFit", demy.ImageFit},
+		"ImageFill":    &optValue{"ImageFill", demy.ImageFill},
+		"ImageStretch": &optValue{"ImageStretch", demy.ImageStretch},
 		// Image dither algorithms
-		"FloydSteinberg": &optValue{demy.FloydSteinberg},
-		"Atkinson":       &optValue{demy.Atkinson},
+		"FloydSteinberg": &optValue{"FloydSteinberg", demy.FloydSteinberg},
+		"Atkinson":       &optValue{"Atkinson", demy.Atkinson},
 		// Barcode type
-		"BarcodeTypeQR": &optValue{demy.BarcodeTypeQR},
+		"BarcodeTypeQR": &optValue{"BarcodeTypeQR", demy.BarcodeTypeQR},
 		// QR error correction level
-		"ECLevelLow":      &optValue{demy.ECLevelLow},
-		"ECLevelMedium":   &optValue{demy.ECLevelMedium},
-		"ECLevelQuartile": &optValue{demy.ECLevelQuartile},
-		"ECLevelHigh":     &optValue{demy.ECLevelHigh},
+		"ECLevelLow":      &optValue{"ECLevelLow", demy.ECLevelLow},
+		"ECLevelMedium":   &optValue{"ECLevelMedium", demy.ECLevelMedium},
+		"ECLevelQuartile": &optValue{"ECLevelQuartile", demy.ECLevelQuartile},
+		"ECLevelHigh":     &optValue{"ECLevelHigh", demy.ECLevelHigh},
 		// Color role constants (accepted by Style(color=...) and Background(...))
 		"Foreground": sl.String("foreground"),
 		"Accent":     sl.String("accent"),
@@ -634,9 +642,9 @@ func builtinError(name string, err error) error {
 
 // --- Builtin implementations ---
 
-func containerOf[N demy.Node](ctor func(...demy.Option) N) func(sl.Tuple) (sl.Value, error) {
+func containerOf[O any, N demy.Node](ctor func(...O) N) func(sl.Tuple) (sl.Value, error) {
 	return func(args sl.Tuple) (sl.Value, error) {
-		opts, err := argsToOptions(args)
+		opts, err := containerArgs[O](args)
 		if err != nil {
 			return nil, err
 		}
@@ -644,7 +652,7 @@ func containerOf[N demy.Node](ctor func(...demy.Option) N) func(sl.Tuple) (sl.Va
 	}
 }
 
-func numberOpt(ctor func(float64) demy.Option) func(sl.Tuple) (sl.Value, error) {
+func numberOpt[O any](name string, ctor func(float64) O) func(sl.Tuple) (sl.Value, error) {
 	return func(args sl.Tuple) (sl.Value, error) {
 		if len(args) != 1 {
 			return nil, fmt.Errorf("expected 1 argument, got %d", len(args))
@@ -653,7 +661,7 @@ func numberOpt(ctor func(float64) demy.Option) func(sl.Tuple) (sl.Value, error) 
 		if err != nil {
 			return nil, err
 		}
-		return &optValue{ctor(v)}, nil
+		return &optValue{name, ctor(v)}, nil
 	}
 }
 
@@ -670,13 +678,13 @@ func trackOf(ctor func(float64) demy.GridTrack, what string) func(sl.Tuple) (sl.
 	}
 }
 
-func tracksOpt(ctor func(...demy.GridTrack) demy.Option) func(sl.Tuple) (sl.Value, error) {
+func tracksOpt[O any](name string, ctor func(...demy.GridTrack) O) func(sl.Tuple) (sl.Value, error) {
 	return func(args sl.Tuple) (sl.Value, error) {
 		tracks, err := parseTracks(args)
 		if err != nil {
 			return nil, err
 		}
-		return &optValue{ctor(tracks...)}, nil
+		return &optValue{name, ctor(tracks...)}, nil
 	}
 }
 
@@ -692,7 +700,7 @@ func builtinFrame(args sl.Tuple) (sl.Value, error) {
 	if err != nil {
 		return nil, err
 	}
-	opts, err := argsToOptions(args[2:])
+	opts, err := containerArgs[demy.FrameOption](args[2:])
 	if err != nil {
 		return nil, err
 	}
@@ -722,11 +730,11 @@ func builtinWeighted(args sl.Tuple) (sl.Value, error) {
 	if err != nil {
 		return nil, err
 	}
-	nv, ok := args[1].(*nodeValue)
-	if !ok {
-		return nil, fmt.Errorf("child must be a node, got %s", args[1].Type())
+	child, err := toChild(args[1])
+	if err != nil {
+		return nil, fmt.Errorf("child: %w", err)
 	}
-	return &nodeValue{demy.Weighted(w, nv.n)}, nil
+	return &nodeValue{demy.Weighted(w, child)}, nil
 }
 
 func builtinDivider(_ *sl.Thread, _ *sl.Builtin, args sl.Tuple, kwargs []sl.Tuple) (sl.Value, error) {
@@ -798,7 +806,7 @@ func builtinImageKey(args sl.Tuple) (sl.Value, error) {
 	if err != nil {
 		return nil, err
 	}
-	opts, err := argsToOptions(args[1:])
+	opts, err := optionArgs[demy.ImageOption](args[1:])
 	if err != nil {
 		return nil, err
 	}
@@ -813,7 +821,7 @@ func builtinBarcode(args sl.Tuple) (sl.Value, error) {
 	if err != nil {
 		return nil, err
 	}
-	opts, err := argsToOptions(args[1:])
+	opts, err := optionArgs[demy.BarcodeOption](args[1:])
 	if err != nil {
 		return nil, err
 	}
@@ -896,34 +904,33 @@ func builtinBackground(args sl.Tuple) (sl.Value, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &optValue{demy.Background(c)}, nil
+	return &optValue{"Background", demy.Background(c)}, nil
 }
 
 func builtinBorder(args sl.Tuple) (sl.Value, error) {
-	if len(args) != 2 {
-		return nil, errors.New("expected 2 arguments (width, color)")
+	if len(args) != 1 && len(args) != 2 {
+		return nil, errors.New("expected 1 or 2 arguments (width, color)")
 	}
 	w, err := toFloat("width", args[0])
 	if err != nil {
 		return nil, err
 	}
-	c, err := toColor("color", args[1])
+	var c color.Color
+	if len(args) == 2 {
+		if c, err = toColor("color", args[1]); err != nil {
+			return nil, err
+		}
+	}
+	return &optValue{"Border", demy.Border(w, c)}, nil
+}
+
+// builtinGridRow accepts nodes, iterables of nodes, and None for empty cells.
+func builtinGridRow(args sl.Tuple) (sl.Value, error) {
+	cells, err := toChildren(args)
 	if err != nil {
 		return nil, err
 	}
-	return &optValue{demy.Border(w, c)}, nil
-}
-
-func builtinGridRow(args sl.Tuple) (sl.Value, error) {
-	var children []demy.Node
-	for _, arg := range args {
-		nv, ok := arg.(*nodeValue)
-		if !ok {
-			return nil, fmt.Errorf("expected node, got %s", arg.Type())
-		}
-		children = append(children, nv.n)
-	}
-	return &nodeValue{demy.GridRow(children...)}, nil
+	return &nodeValue{demy.GridRow(cells...)}, nil
 }
 
 func builtinGridAuto(args sl.Tuple) (sl.Value, error) {
@@ -933,72 +940,132 @@ func builtinGridAuto(args sl.Tuple) (sl.Value, error) {
 	return &trackValue{demy.GridAuto()}, nil
 }
 
-// parseTracks accepts tracks or lists of tracks.
+// parseTracks accepts tracks and iterables of tracks.
 func parseTracks(args sl.Tuple) ([]demy.GridTrack, error) {
 	var tracks []demy.GridTrack
-	for _, arg := range args {
-		switch v := arg.(type) {
-		case *trackValue:
-			tracks = append(tracks, v.t)
-		case *sl.List:
-			for i := range v.Len() {
-				item := v.Index(i)
-				tv, ok := item.(*trackValue)
-				if !ok {
-					return nil, fmt.Errorf("list item must be a track, got %s", item.Type())
-				}
-				tracks = append(tracks, tv.t)
-			}
-		default:
-			return nil, fmt.Errorf("expected track or list of tracks, got %s", arg.Type())
+	err := eachItem(args, func(v sl.Value) error {
+		tv, ok := v.(*trackValue)
+		if !ok {
+			return fmt.Errorf("expected track, got %s", v.Type())
 		}
-	}
-	return tracks, nil
+		tracks = append(tracks, tv.t)
+		return nil
+	})
+	return tracks, err
 }
 
-// builtinChildren accepts individual nodes or Starlark lists of nodes.
+// builtinChildren accepts nodes, iterables of nodes, and None.
 func builtinChildren(args sl.Tuple) (sl.Value, error) {
-	var nodes []demy.Node
-	for _, arg := range args {
-		switch v := arg.(type) {
-		case *nodeValue:
-			nodes = append(nodes, v.n)
-		case *sl.List:
-			for i := range v.Len() {
-				item := v.Index(i)
-				nv, ok := item.(*nodeValue)
-				if !ok {
-					return nil, fmt.Errorf("list item must be a node, got %s", item.Type())
-				}
-				nodes = append(nodes, nv.n)
-			}
-		default:
-			return nil, fmt.Errorf("expected node or list, got %s", arg.Type())
-		}
+	nodes, err := toChildren(args)
+	if err != nil {
+		return nil, err
 	}
-	return &optValue{demy.Children(nodes...)}, nil
+	return &optValue{"Children", demy.Children(nodes...)}, nil
 }
 
 // --- Helpers ---
 
-// argsToOptions converts node and option arguments to demy.Option values.
-func argsToOptions(args sl.Tuple) ([]demy.Option, error) {
-	opts := make([]demy.Option, 0, len(args))
+// maxItems bounds the number of items in one call's arguments, since going
+// through them doesn't count toward the step limit.
+const maxItems = 1 << 18
+
+// eachItem calls fn with each argument, or with each element of an argument
+// that is iterable, such as a list or tuple.
+func eachItem(args sl.Tuple, fn func(sl.Value) error) error {
+	n := 0
+	item := func(v sl.Value) error {
+		if n++; n > maxItems {
+			return fmt.Errorf("more than %d items", maxItems)
+		}
+		return fn(v)
+	}
 	for _, arg := range args {
-		switch v := arg.(type) {
-		case *nodeValue:
-			opt, ok := v.n.(demy.Option)
-			if !ok {
-				return nil, fmt.Errorf("node %T is not an Option", v.n)
+		it, ok := arg.(sl.Iterable)
+		if !ok {
+			if err := item(arg); err != nil {
+				return err
 			}
-			opts = append(opts, opt)
-		case *optValue:
-			opts = append(opts, v.o)
-		default:
-			return nil, fmt.Errorf("expected node or option, got %s", arg.Type())
+			continue
+		}
+		for v := range sl.Elements(it) {
+			if err := item(v); err != nil {
+				return fmt.Errorf("in %s: %w", arg.Type(), err)
+			}
 		}
 	}
+	return nil
+}
+
+// toChild converts a node, or None to nil.
+func toChild(v sl.Value) (demy.Node, error) {
+	switch v := v.(type) {
+	case *nodeValue:
+		return v.n, nil
+	case sl.NoneType:
+		return nil, nil
+	}
+	return nil, fmt.Errorf("expected node, got %s", v.Type())
+}
+
+// toChildren converts nodes and iterables of nodes. None becomes nil.
+func toChildren(args sl.Tuple) ([]demy.Node, error) {
+	var nodes []demy.Node
+	err := eachItem(args, func(v sl.Value) error {
+		n, err := toChild(v)
+		nodes = append(nodes, n)
+		return err
+	})
+	return nodes, err
+}
+
+// containerArgs converts the arguments of a container that takes options of
+// type O: nodes, options, iterables of them, and None, which is skipped.
+func containerArgs[O any](args sl.Tuple) ([]O, error) {
+	opts := make([]O, 0, len(args))
+	err := eachItem(args, func(v sl.Value) error {
+		if v == sl.None {
+			return nil
+		}
+		o, err := toOption[O](v)
+		opts = append(opts, o)
+		return err
+	})
+	return opts, err
+}
+
+// optionArgs converts the arguments of a widget that takes options of type O.
+func optionArgs[O any](args sl.Tuple) ([]O, error) {
+	opts := make([]O, 0, len(args))
+	for _, arg := range args {
+		o, err := toOption[O](arg)
+		if err != nil {
+			return nil, err
+		}
+		opts = append(opts, o)
+	}
 	return opts, nil
+}
+
+// toOption converts a node or option to O, the option type of a constructor.
+func toOption[O any](v sl.Value) (O, error) {
+	var (
+		zero O
+		opt  any
+		name string
+	)
+	switch v := v.(type) {
+	case *nodeValue:
+		opt, name = v.n, "a node"
+	case *optValue:
+		opt, name = v.o, v.name
+	default:
+		return zero, fmt.Errorf("expected node or option, got %s", v.Type())
+	}
+	o, ok := opt.(O)
+	if !ok {
+		return zero, fmt.Errorf("does not accept %s", name)
+	}
+	return o, nil
 }
 
 // toFloat converts an int or float argument. Every numeric argument is a

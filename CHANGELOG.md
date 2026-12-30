@@ -5,6 +5,45 @@ changes; they are called out under each release.
 
 ## Unreleased (v0.4.0)
 
+Breaking changes:
+
+- Constructors accept only the options that apply to them. `Box(Gap(4))` used to do nothing and
+  no longer compiles, and is an error in Starlark. `Option` is replaced by one interface per
+  constructor:
+
+  ```go
+  opts := []demy.Option{demy.Padding(4), demy.Clip}    // before
+  opts := []demy.BoxOption{demy.Padding(4), demy.Clip} // after
+  ```
+
+- `Render` takes its color mode as an option. Calls that pass one still compile, but the
+  method's type changed, and the last of several `Dither` values is used instead of the first:
+
+  ```go
+  img, err := c.Render(ctx, root, demy.ColorModeDefault) // before
+  img, err := c.Render(ctx, root)                        // after
+  ```
+
+- The font loading functions no longer take a name, which had no effect:
+
+  ```go
+  demy.LoadFontBytes("sans", goregular.TTF) // before
+  demy.LoadFontBytes(goregular.TTF)         // after
+  ```
+
+- `GridRow` always starts a new row, leaves missing and nil cells empty, and must not have more
+  cells than the grid has columns. Its cells used to run together with the ones around them.
+- `ECLevelMedium` is the zero `ECLevel`, so `&BarcodeNode{Content: s}` uses it instead of Low.
+- Unknown enum values, such as `Alignment(9)`, are errors instead of acting as the default.
+- A box with a border width and no border color draws the border in the foreground role color. It
+  used to draw none.
+- A key missing from an XML template's data is an error instead of printing `<nil>`:
+
+  ```
+  {{if .Note}}…{{end}}           before
+  {{if index . "Note"}}…{{end}}  after
+  ```
+
 Layouts change in this release:
 
 - Stacks with `Spacer` or `Weighted` children fill the size available along their axis in every
@@ -18,6 +57,9 @@ Layouts change in this release:
 Added:
 
 - `AlignBaseline` lines up text of different sizes in an `HStack` (`"baseline"` in scenes).
+- A `Node` can be passed to any container directly, without `Children`.
+- `Divider` takes `DividerSize` and `DividerColor`.
+- Starlark containers skip `None` and accept any iterable, and `Border`'s color is optional.
 - `FontFamily.AddFallback` names families to take characters from when a font lacks them.
 
 Improved:

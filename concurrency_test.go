@@ -18,11 +18,11 @@ import (
 // fonts; run with -race.
 func TestConcurrentCanvasRender(t *testing.T) {
 	newCanvas := func() *demy.Canvas {
-		sans := demy.MustLoadFontBytes("sans", goregular.TTF)
+		sans := demy.MustLoadFontBytes(goregular.TTF)
 		if err := sans.AddStyle(gobold.TTF, demy.FontBold); err != nil {
 			t.Fatal(err)
 		}
-		hebrew, err := demy.LoadFontFile("hebrew", "testdata/fonts/NotoSansHebrew-subset.ttf")
+		hebrew, err := demy.LoadFontFile("testdata/fonts/NotoSansHebrew-subset.ttf")
 		if err != nil {
 			t.Fatal(err)
 		}

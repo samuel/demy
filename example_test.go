@@ -13,7 +13,7 @@ import (
 )
 
 func Example() {
-	sans := demy.MustLoadFontBytes("sans", goregular.TTF)
+	sans := demy.MustLoadFontBytes(goregular.TTF)
 	if err := sans.AddStyle(gobold.TTF, demy.FontBold); err != nil {
 		log.Fatal(err)
 	}

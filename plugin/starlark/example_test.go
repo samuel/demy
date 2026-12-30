@@ -37,7 +37,7 @@ def render(data):
 	})
 
 	cfg := demy.TRMNLOriginal
-	cfg.Fonts = map[string]*demy.FontFamily{"sans": demy.MustLoadFontBytes("sans", goregular.TTF)}
+	cfg.Fonts = map[string]*demy.FontFamily{"sans": demy.MustLoadFontBytes(goregular.TTF)}
 	cfg.DefaultTextStyle = demy.Style{Font: "sans", Size: 12}
 
 	ctx := context.Background()
@@ -55,7 +55,7 @@ def render(data):
 
 	// Script styles must be in Config.Styles for Class references to resolve.
 	cfg.Styles = p.Styles()
-	img, err := demy.MustNew(cfg).Render(context.Background(), node, demy.ColorModeDefault)
+	img, err := demy.MustNew(cfg).Render(context.Background(), node)
 	if err != nil {
 		log.Fatal(err)
 	}

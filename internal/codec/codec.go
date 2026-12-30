@@ -138,7 +138,6 @@ var (
 		demy.ImageFit, "fit", demy.ImageFill, "fill", demy.ImageStretch, "stretch")
 	BarcodeType = NewEnum("barcode type", demy.BarcodeTypeQR,
 		demy.BarcodeTypeQR, "qr")
-	// ECLevel encodes Medium, the Barcode constructor's default, as "".
 	ECLevel = NewEnum("error correction level", demy.ECLevelMedium,
 		demy.ECLevelLow, "low", demy.ECLevelMedium, "medium",
 		demy.ECLevelQuartile, "quartile", demy.ECLevelHigh, "high")
@@ -312,4 +311,17 @@ func EncodeWeight(w demy.FontStyle, errp *error) string {
 	s, err := WeightString(w)
 	keepFirst(errp, err)
 	return s
+}
+
+// RowCells returns the children of a GridRow to encode. A nil child leaves its
+// cell empty, so it becomes a Spacer rather than being skipped as in other
+// containers.
+func RowCells(row *demy.GridRowNode) []demy.Node {
+	cells := slices.Clone(row.Children)
+	for i, c := range cells {
+		if IsNilNode(c) {
+			cells[i] = &demy.SpacerNode{}
+		}
+	}
+	return cells
 }

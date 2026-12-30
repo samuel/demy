@@ -29,8 +29,8 @@ func TestSanitizeText(t *testing.T) {
 
 func TestRenderInvalidText(t *testing.T) {
 	fonts := map[string]*FontFamily{
-		"sans": MustLoadFontBytes("sans", goregular.TTF),
-		"px":   MustLoadBDFBytes("px", []byte(testBDF)),
+		"sans": MustLoadFontBytes(goregular.TTF),
+		"px":   MustLoadBDFBytes([]byte(testBDF)),
 	}
 	render := func(t *testing.T, font, s string) []byte {
 		t.Helper()

@@ -3,9 +3,11 @@ package starlarkplugin_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"image/color"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -60,20 +62,28 @@ func TestBuiltinArgumentErrors(t *testing.T) {
 		"style color empty":    {`Text("x", Style(color=""))`, "Style: color must not be empty"},
 		"style color int":      {`Text("x", Style(color=0))`, "Style: color must be a string"},
 		"background no args":   {`Box(Background())`, "Background: expected 1"},
-		"border one arg":       {`Box(Border(1))`, "Border: expected 2"},
+		"border one arg":       {`Box(Border())`, "Border: expected 1 or 2"},
 		"border width string":  {`Box(Border("1", Black))`, "Border: width must be a number"},
 		"border bad color":     {`Box(Border(1, "nope"))`, "Border: color"},
 		"border kwarg":         {`Box(Border(1, Black, w=1))`, `Border: unexpected keyword argument "w"`},
 		"gap no args":          {`VStack(Gap())`, "Gap: expected 1 argument, got 0"},
+		"gap in box":           {`Box(Gap(4))`, "Box: does not accept Gap"},
+		"border in vstack":     {`VStack(Border(1))`, "VStack: does not accept Border"},
+		"align in frame":       {`Frame(1, 1, AlignCenter)`, "Frame: does not accept AlignCenter"},
+		"padding in image":     {`ImageKey("k", Padding(4))`, "ImageKey: does not accept Padding"},
+		"node in barcode":      {`Barcode("x", Spacer())`, "Barcode: does not accept a node"},
+		"none in barcode":      {`Barcode("x", None)`, "Barcode: expected node or option, got NoneType"},
+		"string in list":       {`VStack(["x"])`, "VStack: in list: expected node or option, got string"},
+		"too many items":       {`VStack([None] * (1 << 18), None)`, "VStack: more than 262144 items"},
 		"gridrow non-node":     {`Grid(Columns(GridAuto()), GridRow(1))`, "GridRow: expected node, got int"},
 		"gridauto arg":         {`Grid(Columns(GridAuto(1)))`, "GridAuto: takes no arguments"},
 		"gridfixed no args":    {`Grid(Columns(GridFixed()))`, "GridFixed: expected 1 argument (px)"},
 		"gridfr string":        {`Grid(Columns(GridFr("1")))`, "GridFr: weight must be a number"},
-		"columns non-track":    {`Grid(Columns(1))`, "Columns: expected track or list of tracks, got int"},
-		"columns list item":    {`Grid(Columns([GridAuto(), 1]))`, "Columns: list item must be a track, got int"},
+		"columns non-track":    {`Grid(Columns(1))`, "Columns: expected track, got int"},
+		"columns list item":    {`Grid(Columns([GridAuto(), 1]))`, "Columns: in list: expected track, got int"},
 		"rows non-track":       {`Grid(Columns(GridAuto()), Rows("auto"))`, "Rows: expected track"},
-		"children non-node":    {`VStack(Children(1))`, "Children: expected node or list, got int"},
-		"children list item":   {`VStack(Children([Text("x"), 1]))`, "Children: list item must be a node, got int"},
+		"children non-node":    {`VStack(Children(1))`, "Children: expected node, got int"},
+		"children list item":   {`VStack(Children([Text("x"), 1]))`, "Children: in list: expected node, got int"},
 		"container style":      {`VStack(Style())`, "VStack: expected node or option, got style"},
 		"container track":      {`HStack(GridAuto())`, "HStack: expected node or option, got track"},
 		"container class":      {`ZStack(Class("h1"))`, "ZStack: expected node or option, got class"},
@@ -85,7 +95,7 @@ func TestBuiltinArgumentErrors(t *testing.T) {
 		"track unhashable":     {`Text({GridAuto(): 1})`, "unhashable: track"},
 		"class unhashable":     {`Text({Class("a"): 1})`, "unhashable: class"},
 		"time unhashable":      {`Text({now(): 1})`, "unhashable: time"},
-		"weighted non-node ch": {`Weighted(1, Gap(1))`, "Weighted: child must be a node, got option"},
+		"weighted non-node ch": {`Weighted(1, Gap(1))`, "Weighted: child: expected node, got option"},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -97,26 +107,10 @@ func TestBuiltinArgumentErrors(t *testing.T) {
 	}
 }
 
-// TestNodeNotOption checks that a host node that isn't an Option can't be
-// passed to a container.
-func TestNodeNotOption(t *testing.T) {
-	env := &starlarkplugin.Environment{}
-	env.AddBuiltin("raw", func(*sl.Thread, sl.Tuple, []sl.Tuple) (sl.Value, error) {
-		return starlarkplugin.WrapNode(notOption{}), nil
-	})
-	_, err := run(t, env, testCfg(), "def render(d): return VStack(raw())", nil)
-	if err == nil || !strings.Contains(err.Error(), "is not an Option") {
-		t.Errorf("err = %v, want an is not an Option error", err)
-	}
-}
-
-// notOption is a Node that doesn't implement Option.
-type notOption struct{ demy.Node }
-
 func TestBuiltinValues(t *testing.T) {
 	n, err := run(t, &starlarkplugin.Environment{}, testCfg(), `def render(d): return Box(
     Border(2, Accent), Background("#ff000080"), Padding(3), Clip,
-    Frame(40, 20, AlignCenter, Spacer(), Spacer(2)),
+    Frame(40, 20, Spacer(), Spacer(2)),
     Grid(Columns([GridFixed(10), GridAuto()], GridFr(2)), Rows([GridAuto()]), RowGap(1), ColGap(2),
         GridRow(Text("a"), Text("b"))),
     Divider(size=3, color=Muted),
@@ -368,5 +362,46 @@ func TestConverterEdgeCases(t *testing.T) {
 				t.Errorf("err = %v, want %q", err, tt.want)
 			}
 		})
+	}
+}
+
+// TestNoneAndIterables checks that containers skip None, that a GridRow leaves
+// its cell empty, and that lists, tuples, and other iterables are expanded.
+func TestNoneAndIterables(t *testing.T) {
+	src := `def render(d):
+    x = Text("x")
+    return VStack(
+        x if d["show"] else None,
+        [x, None, Gap(3)],
+        (x, x),
+        Children(None, (x,)),
+        Weighted(1, None),
+        Grid(Columns((GridAuto(), GridAuto())), GridRow(None, x), GridRow([x, None])),
+        Box(Border(2)),
+    )`
+	n, err := run(t, &starlarkplugin.Environment{}, testCfg(), src, map[string]any{"show": false})
+	if err != nil {
+		t.Fatal(err)
+	}
+	vs := n.(*demy.VStackNode) //nolint:forcetypeassert // test
+	if vs.Gap != 3 {
+		t.Errorf("gap = %v, want 3 from the list", vs.Gap)
+	}
+	var kinds []string
+	for _, c := range vs.Children {
+		kinds = append(kinds, fmt.Sprintf("%T", c))
+	}
+	want := []string{"*demy.TextNode", "*demy.TextNode", "*demy.TextNode", "<nil>", "*demy.TextNode", "*demy.WeightedNode", "*demy.GridNode", "*demy.BoxNode"}
+	if !slices.Equal(kinds, want) {
+		t.Fatalf("children = %v, want %v", kinds, want)
+	}
+	for i, c := range vs.Children[6].(*demy.GridNode).Children { //nolint:forcetypeassert // test
+		row := c.(*demy.GridRowNode).Children //nolint:forcetypeassert // test
+		if len(row) != 2 || (row[0] == nil) != (i == 0) || (row[1] == nil) != (i == 1) {
+			t.Errorf("row %d = %v", i, row)
+		}
+	}
+	if b := vs.Children[7].(*demy.BoxNode); b.BorderWidth != 2 || b.BorderColor != nil { //nolint:forcetypeassert // test
+		t.Errorf("box = %+v, want a border with the default color", b)
 	}
 }

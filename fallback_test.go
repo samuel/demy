@@ -12,7 +12,7 @@ import (
 
 func testFont(t testing.TB, name string) *FontFamily {
 	t.Helper()
-	ff, err := LoadFontFile(name, "testdata/fonts/"+name+"-subset.ttf")
+	ff, err := LoadFontFile("testdata/fonts/" + name + "-subset.ttf")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -27,7 +27,7 @@ func withFallbacks(t testing.TB, ff *FontFamily, fallbacks ...*FontFamily) *Font
 	return ff
 }
 
-func goSans() *FontFamily { return MustLoadFontBytes("sans", goregular.TTF) }
+func goSans() *FontFamily { return MustLoadFontBytes(goregular.TTF) }
 
 // glyphFaces returns the face index of each glyph of s's only line.
 func glyphFaces(t *testing.T, ff *FontFamily, s string) []int32 {
@@ -48,7 +48,7 @@ func glyphFaces(t *testing.T, ff *FontFamily, s string) []int32 {
 
 func TestAddFallbackErrors(t *testing.T) {
 	sans := goSans()
-	px := MustLoadBDFBytes("px", []byte(testBDF))
+	px := MustLoadBDFBytes([]byte(testBDF))
 	ok := testFont(t, "NotoSansHebrew")
 	for name, err := range map[string]error{
 		"nil":              sans.AddFallback(ok, nil),
@@ -197,7 +197,7 @@ func TestFallbackStyle(t *testing.T) {
 
 func TestBitmapFallback(t *testing.T) {
 	replace := func(pairs ...string) *FontFamily {
-		return MustLoadBDFBytes("px", []byte(strings.NewReplacer(pairs...).Replace(testBDF)))
+		return MustLoadBDFBytes([]byte(strings.NewReplacer(pairs...).Replace(testBDF)))
 	}
 	// The fallback has 'B' and '…' in place of 'A' and 'g', is 12 pixels wide,
 	// and has a larger ascent.

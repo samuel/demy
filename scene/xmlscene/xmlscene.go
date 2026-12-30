@@ -15,6 +15,9 @@
 //	  {{end}}
 //	</vstack>
 //
+// A key missing from a map in the template's data is an error; test an optional
+// key with {{if index . "Key"}}.
+//
 // Colors are role names ("foreground", "background", "accent", "muted"), which
 // resolve against Config.Roles at render time, or "#rgb", "#rrggbb", or "#rrggbbaa"
 // hex strings.
@@ -197,7 +200,7 @@ type Template struct {
 // raw (e.g. {{.Snippet | raw}}) to insert it unescaped.
 func ParseTemplate(src []byte) (*Template, error) {
 	// These functions only stand in for parsing; each execution binds its own.
-	t, err := template.New("scene").Funcs(new(templateExec).funcs()).Parse(string(src))
+	t, err := template.New("scene").Option("missingkey=error").Funcs(new(templateExec).funcs()).Parse(string(src))
 	if err != nil {
 		return nil, fmt.Errorf("xmlscene: template parse: %w", err)
 	}
@@ -461,7 +464,7 @@ func marshalNode(enc *xml.Encoder, n demy.Node) error {
 		grid = v
 	case *demy.GridRowNode:
 		b = newElem("row")
-		children = v.Children
+		children = codec.RowCells(v)
 	default:
 		return fmt.Errorf("unknown node type %T", n)
 	}

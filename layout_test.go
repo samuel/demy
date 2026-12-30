@@ -216,7 +216,7 @@ func TestContentOverDitheredImage(t *testing.T) {
 // TestTextOverDitheredImage checks that vector text over a dithered white
 // image matches the same text over a plain white background.
 func TestTextOverDitheredImage(t *testing.T) {
-	cfg := demy.Config{Palette: demy.PaletteGray4, Fonts: map[string]*demy.FontFamily{"sans": demy.MustLoadFontBytes("sans", goregular.TTF)}}
+	cfg := demy.Config{Palette: demy.PaletteGray4, Fonts: map[string]*demy.FontFamily{"sans": demy.MustLoadFontBytes(goregular.TTF)}}
 	text := demy.Text("Dither", demy.Style{Font: "sans", Size: 16})
 	white := solid(80, 30, testWhite)
 	plain := render(t, demy.ZStack(demy.Box(demy.Background(testWhite), demy.Frame(80, 30)), text), 80, 30, demy.Paletted, cfg)
@@ -253,15 +253,21 @@ func TestBarcodeTooSmall(t *testing.T) {
 }
 
 func TestOptionsAreOptions(t *testing.T) {
-	// Option constructors return Option, so callers can build option lists.
-	opts := []demy.Option{
-		demy.Gap(2), demy.Padding(1), demy.Border(1, demy.Black), demy.Background(demy.White),
+	// Options implement the interface of each constructor that takes them, so
+	// callers can build option lists.
+	var node demy.Node = demy.Spacer()
+	stackOpts := []demy.StackOption{demy.Gap(2), demy.Padding(1), demy.AlignCenter, demy.Children(node), node}
+	if err := renderErr(demy.VStack(stackOpts...)); err != nil {
+		t.Fatal(err)
+	}
+	opts := []demy.BoxOption{
+		demy.Padding(1), demy.Border(1, demy.Black), demy.Background(demy.White),
 		demy.CornerRadius(2), demy.Clip, demy.Children(demy.Spacer()),
 	}
 	if err := renderErr(demy.Box(opts...)); err != nil {
 		t.Fatal(err)
 	}
-	gridOpts := []demy.Option{demy.Columns(demy.GridFr(1)), demy.Rows(demy.GridAuto()), demy.RowGap(1), demy.ColGap(1)}
+	gridOpts := []demy.GridOption{demy.Gap(1), demy.Columns(demy.GridFr(1)), demy.Rows(demy.GridAuto()), demy.RowGap(1), demy.ColGap(1)}
 	if err := renderErr(demy.Grid(gridOpts...)); err != nil {
 		t.Fatal(err)
 	}
@@ -275,7 +281,7 @@ func TestMissingFont(t *testing.T) {
 }
 
 func TestVectorTextEllipsis(t *testing.T) {
-	cfg := demy.Config{Fonts: map[string]*demy.FontFamily{"sans": demy.MustLoadFontBytes("sans", goregular.TTF)}}
+	cfg := demy.Config{Fonts: map[string]*demy.FontFamily{"sans": demy.MustLoadFontBytes(goregular.TTF)}}
 	style := demy.Style{Font: "sans", Size: 12, MaxLines: 1}
 	long := strings.Repeat("word ", 40)
 	wrap := render(t, demy.Text(long, style), 120, 40, demy.RGBA, cfg)

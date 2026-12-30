@@ -1256,14 +1256,27 @@ type barcodeNode struct {
 }
 
 func encodeBarcode(v *BarcodeNode) (barcode.Barcode, error) {
-	switch v.Type {
-	default: // BarcodeTypeQR
-		bc, err := qr.Encode(v.Content, qr.ErrorCorrectionLevel(v.ECLevel), qr.Auto)
-		if err != nil {
-			return nil, fmt.Errorf("demy: encoding QR code: %w", err)
-		}
-		return quietBarcode{bc}, nil
+	if v.Type != BarcodeTypeQR {
+		return nil, fmt.Errorf("demy: unknown barcode type %d", int(v.Type))
 	}
+	var level qr.ErrorCorrectionLevel
+	switch v.ECLevel {
+	case ECLevelLow:
+		level = qr.L
+	case ECLevelMedium:
+		level = qr.M
+	case ECLevelQuartile:
+		level = qr.Q
+	case ECLevelHigh:
+		level = qr.H
+	default:
+		return nil, fmt.Errorf("demy: unknown error correction level %d", int(v.ECLevel))
+	}
+	bc, err := qr.Encode(v.Content, level, qr.Auto)
+	if err != nil {
+		return nil, fmt.Errorf("demy: encoding QR code: %w", err)
+	}
+	return quietBarcode{bc}, nil
 }
 
 // quietZone is the light margin a QR code needs on each side for scanners to
@@ -1664,6 +1677,9 @@ func (b *builder) build(n Node, parentDir layoutDir, depth int) (node, error) {
 		if err := checkDims("VStack", dim{"gap", v.Gap}, dim{"padding", v.Padding}); err != nil {
 			return nil, err
 		}
+		if err := checkEnum("alignment", v.Align, AlignBaseline); err != nil {
+			return nil, err
+		}
 		children, err := b.buildChildren(v.Children, dirVertical, depth+1)
 		if err != nil {
 			return nil, err
@@ -1678,6 +1694,9 @@ func (b *builder) build(n Node, parentDir layoutDir, depth int) (node, error) {
 		if err := checkDims("HStack", dim{"gap", v.Gap}, dim{"padding", v.Padding}); err != nil {
 			return nil, err
 		}
+		if err := checkEnum("alignment", v.Align, AlignBaseline); err != nil {
+			return nil, err
+		}
 		children, err := b.buildChildren(v.Children, dirHorizontal, depth+1)
 		if err != nil {
 			return nil, err
@@ -1689,6 +1708,9 @@ func (b *builder) build(n Node, parentDir layoutDir, depth int) (node, error) {
 			children: children,
 		}, nil
 	case *ZStackNode:
+		if err := checkEnum("ZStack alignment", v.Align, ZAlignBottomTrailing); err != nil {
+			return nil, err
+		}
 		children, err := b.buildChildren(v.Children, dirVertical, depth+1)
 		if err != nil {
 			return nil, err
@@ -1714,6 +1736,9 @@ func (b *builder) build(n Node, parentDir layoutDir, depth int) (node, error) {
 		bc, err := resolveColor(v.BorderColor, cfg.Roles)
 		if err != nil {
 			return nil, err
+		}
+		if bc == nil && v.BorderWidth > 0 {
+			bc = cfg.Roles.Foreground
 		}
 		bg, err := resolveColor(v.Background, cfg.Roles)
 		if err != nil {
@@ -1799,6 +1824,13 @@ func (b *builder) build(n Node, parentDir layoutDir, depth int) (node, error) {
 		case style.MaxLines < 0:
 			return nil, fmt.Errorf("demy: Text max lines %d must not be negative", style.MaxLines)
 		}
+		if err := errors.Join(
+			style.Weight.check(),
+			checkEnum("text alignment", style.Align, TextAlignRight),
+			checkEnum("text overflow", style.Overflow, TextOverflowEllipsis),
+		); err != nil {
+			return nil, err
+		}
 		if err := checkTextFont(style, cfg); err != nil {
 			return nil, err
 		}
@@ -1826,6 +1858,9 @@ func (b *builder) build(n Node, parentDir layoutDir, depth int) (node, error) {
 			}
 		}
 		if err := checkImage(img); err != nil {
+			return nil, err
+		}
+		if err := checkEnum("image scale", v.Scale, ImageStretch); err != nil {
 			return nil, err
 		}
 		if err := v.Dither.check(); err != nil {
@@ -1867,28 +1902,8 @@ func (b *builder) build(n Node, parentDir layoutDir, depth int) (node, error) {
 		if err := checkTracks("row", v.Rows); err != nil {
 			return nil, err
 		}
-		flat := make([]Node, 0, len(v.Children))
-		for _, child := range v.Children {
-			if row, ok := child.(*GridRowNode); ok && row != nil {
-				if err := count(&b.nodes, maxNodes, "nodes"); err != nil {
-					return nil, err
-				}
-				flat = append(flat, row.Children...)
-			} else {
-				flat = append(flat, child)
-			}
-		}
-		children, err := b.buildChildren(flat, dirVertical, depth+1)
+		children, err := b.buildCells(v, depth+1)
 		if err != nil {
-			return nil, err
-		}
-		// With explicit rows, children beyond the last cell get no cell and are
-		// dropped, so measure, layout, and draw never see them.
-		if len(v.Rows) > 0 {
-			if cells := len(v.Rows) * len(v.Columns); len(children) > cells {
-				children = children[:cells]
-			}
-		} else if err := b.countGrid((len(children)+len(v.Columns)-1)/len(v.Columns), len(v.Columns)); err != nil {
 			return nil, err
 		}
 		return &gridNode{
@@ -2066,6 +2081,82 @@ func isNilNode(n Node) bool {
 	}
 	v := reflect.ValueOf(n)
 	return v.Kind() == reflect.Pointer && v.IsNil()
+}
+
+// buildCells builds a Grid's children in cell order. A GridRow starts a new row
+// and fills it; the cells it leaves, and those before it, are empty spacers.
+// With explicit rows, children beyond the last cell are dropped, so measure,
+// layout, and draw never see them.
+func (b *builder) buildCells(v *GridNode, depth int) ([]node, error) {
+	cols := len(v.Columns)
+	rowStart := func(cell int) int { return (cell + cols - 1) / cols * cols }
+
+	// Count the cells first, since a few GridRows can imply a large grid.
+	cells := 0
+	for _, child := range v.Children {
+		if row, ok := child.(*GridRowNode); ok && row != nil {
+			if err := count(&b.nodes, maxNodes, "nodes"); err != nil {
+				return nil, err
+			}
+			if len(row.Children) > cols {
+				return nil, fmt.Errorf("demy: GridRow has %d cells in a Grid with %d columns", len(row.Children), cols)
+			}
+			cells = rowStart(cells) + cols
+		} else if !isNilNode(child) {
+			cells++
+		}
+	}
+	limit := len(v.Rows) * cols
+	if len(v.Rows) == 0 {
+		if err := b.countGrid(rowStart(cells)/cols, cols); err != nil {
+			return nil, err
+		}
+		limit = cells
+	}
+
+	out := make([]node, 0, min(cells, limit))
+	pad := func(end int) {
+		for len(out) < min(end, limit) {
+			out = append(out, &spacerNode{})
+		}
+	}
+	cells = 0
+	add := func(child Node) error {
+		built, err := b.build(child, dirVertical, depth)
+		if err != nil {
+			return err
+		}
+		pad(cells)
+		if cells < limit {
+			out = append(out, built)
+		}
+		cells++
+		return nil
+	}
+	for _, child := range v.Children {
+		row, ok := child.(*GridRowNode)
+		if !ok || row == nil {
+			if !isNilNode(child) {
+				if err := add(child); err != nil {
+					return nil, err
+				}
+			}
+			continue
+		}
+		start := rowStart(cells)
+		for i, cell := range row.Children {
+			if isNilNode(cell) {
+				continue
+			}
+			cells = start + i
+			if err := add(cell); err != nil {
+				return nil, err
+			}
+		}
+		cells = start + cols
+		pad(cells)
+	}
+	return out, nil
 }
 
 // buildChildren converts a slice of exported Nodes, skipping nil entries.

@@ -15,6 +15,7 @@ func TestSanitizeText(t *testing.T) {
 		"\xe2\x82":     "��",
 		"a\x00b\x01c":  "a�b�c",
 		"a\x7fb":       "a�b",
+		"a\u2029b":     "a\nb",
 		"a\u0085b":     "a�b",
 		"a\tb\nc\r\nd": "a\tb\nc\r\nd",
 		"a�b":          "a�b",
@@ -45,7 +46,7 @@ func TestRenderInvalidText(t *testing.T) {
 		return img.(*image.Gray).Pix //nolint:forcetypeassert // Grayscale renders *image.Gray
 	}
 	for _, font := range []string{"sans", "px"} {
-		for _, s := range []string{"a\xffb", "\xe2\x82", "a\x01b", "a\u0085b"} {
+		for _, s := range []string{"a\xffb", "\xe2\x82", "a\x01b", "a\u0085b", "a\u2029b", "\u2029"} {
 			t.Run(font+" "+s, func(t *testing.T) {
 				if !bytes.Equal(render(t, font, s), render(t, font, sanitizeText(s))) {
 					t.Errorf("%q renders differently from %q", s, sanitizeText(s))

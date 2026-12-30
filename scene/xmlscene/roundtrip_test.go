@@ -15,7 +15,7 @@ func addRoundTripSeeds(f *testing.F) {
 	f.Add(`<grid><columns><fr weight="1"/><fixed size="20"/><auto/></columns><text>a</text><row><text>b</text></row></grid>`)
 	f.Add(`<scene><styles><style name="h" size="3" max-lines="-1"/></styles><box clip="true" background="#abc"><barcode content="x" ec-level="high"/><image key="k" dither="atkinson"/></box></scene>`)
 	f.Add(`<zstack align="bottom-trailing"><weighted weight="2"><spacer/></weighted><divider color="muted" size="2"/></zstack>`)
-	f.Add(`<hstack><text class="h" line-height="1.5" overflow="ellipsis" max-lines="2"> spaced  text </text></hstack>`)
+	f.Add(`<hstack><text class="h" line-height="1.5" overflow="ellipsis" direction="rtl" align="end" max-lines="2"> spaced  text </text></hstack>`)
 }
 
 // FuzzRoundTrip checks that any scene that decodes encodes back to XML that

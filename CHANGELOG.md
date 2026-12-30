@@ -3,7 +3,7 @@
 All notable changes to demy are listed here. Until v1.0.0, minor releases may include breaking
 changes; they are called out under each release.
 
-## Unreleased (v0.4.0)
+## Unreleased
 
 Breaking changes:
 
@@ -46,6 +46,8 @@ Breaking changes:
 
 Layouts change in this release:
 
+- Paragraphs whose first letter is Hebrew, Arabic, or another right-to-left script are laid out
+  right to left, and align right unless `Align` is set. `TextAlignLeft` keeps them on the left.
 - Stacks with `Spacer` or `Weighted` children fill the size available along their axis in every
   container. They used to collapse to their other children's size inside a `ZStack`, a centered
   `VStack`, or another stack.
@@ -60,14 +62,15 @@ Added:
 - A `Node` can be passed to any container directly, without `Children`.
 - `Divider` takes `DividerSize` and `DividerColor`.
 - Starlark containers skip `None` and accept any iterable, and `Border`'s color is optional.
+- Bidirectional text: numbers and Latin text in right-to-left paragraphs, and the reverse, are in
+  the right order. `Style.Direction` sets a paragraph's direction (`direction` in scenes and
+  Starlark), and `TextAlignStart` and `TextAlignEnd` align by it.
 - `FontFamily.AddFallback` names families to take characters from when a font lacks them.
 
 Improved:
 
 - Dithering to a gray palette no longer allocates 8 bytes per pixel.
 - `Render` checks its context while quantizing and dithering.
-
-## Unreleased
 
 Limits for untrusted input:
 
@@ -78,6 +81,8 @@ Limits for untrusted input:
 
 Fixed:
 
+- Text containing a paragraph separator (U+2029) no longer makes `Render` panic; it breaks the
+  line.
 - `Divider` draws a rule, not a filled block, in `Box`, `Frame`, `Grid` cells, and `Weighted`,
   and as the root. A stack containing one no longer takes the full width of an enclosing
   `HStack`.

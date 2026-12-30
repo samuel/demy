@@ -986,7 +986,7 @@ func (n *textNode) drawBitmap(dctx *drawCtx, ff *FontFamily) {
 	for li, runes := range n.lay.bitmapLines {
 		lineWp := float64(bmpLineWidth(bf, runes) * iscale)
 		var startXp float64
-		switch n.style.Align {
+		switch n.style.Align.physical(false) {
 		case TextAlignCenter:
 			startXp = baseXp + (boundsWp-lineWp)/2
 		case TextAlignRight:
@@ -1826,7 +1826,8 @@ func (b *builder) build(n Node, parentDir layoutDir, depth int) (node, error) {
 		}
 		if err := errors.Join(
 			style.Weight.check(),
-			checkEnum("text alignment", style.Align, TextAlignRight),
+			checkEnum("text alignment", style.Align, TextAlignEnd),
+			checkEnum("text direction", style.Direction, TextDirectionRTL),
 			checkEnum("text overflow", style.Overflow, TextOverflowEllipsis),
 		); err != nil {
 			return nil, err
@@ -1938,12 +1939,13 @@ func (b *builder) text(s string) (string, error) {
 }
 
 // sanitizeText replaces each invalid UTF-8 byte, and each control character
-// other than tab, line feed, and carriage return, with U+FFFD. Vector text
-// shaping panics on invalid UTF-8, and control characters would otherwise
+// other than tab, line feed, and carriage return, with U+FFFD, and each
+// paragraph separator (U+2029) with a line feed. Vector text shaping panics on
+// invalid UTF-8 and on text after a paragraph separator, and control characters would otherwise
 // render differently in vector and bitmap fonts.
 func sanitizeText(s string) string {
 	replace := func(r rune) bool {
-		return r == utf8.RuneError || unicode.IsControl(r) && r != '\t' && r != '\n' && r != '\r'
+		return r == utf8.RuneError || r == '\u2029' || unicode.IsControl(r) && r != '\t' && r != '\n' && r != '\r'
 	}
 	if !strings.ContainsFunc(s, replace) {
 		return s
@@ -1951,7 +1953,10 @@ func sanitizeText(s string) string {
 	var b strings.Builder
 	b.Grow(len(s))
 	for _, r := range s { // invalid bytes decode as utf8.RuneError, one per byte
-		if replace(r) {
+		switch {
+		case r == '\u2029':
+			r = '\n'
+		case replace(r):
 			r = utf8.RuneError
 		}
 		b.WriteRune(r)

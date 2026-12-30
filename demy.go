@@ -357,7 +357,7 @@ func (cfg Config) Pt(n float64) float64 { return n * cfg.DPMM() * 25.4 / 72 }
 func (cfg Config) MM(n float64) float64 { return n * cfg.DPMM() }
 
 // TextAlign controls horizontal text alignment within a text box. The zero
-// value inherits in a Style and is left-aligned otherwise.
+// value inherits in a Style and is TextAlignStart otherwise.
 type TextAlign int
 
 const (
@@ -365,6 +365,21 @@ const (
 	TextAlignLeft
 	TextAlignCenter
 	TextAlignRight
+	TextAlignStart // left, or right in a right-to-left paragraph
+	TextAlignEnd   // right, or left in a right-to-left paragraph
+)
+
+// TextDirection is the base direction of a paragraph: the order of its left to
+// right and right to left parts, and the side TextAlignStart is on. The zero
+// value inherits in a Style and is TextDirectionAuto otherwise. Bitmap fonts
+// ignore it and are always left to right.
+type TextDirection int
+
+const (
+	TextDirectionInherit TextDirection = iota
+	TextDirectionAuto                  // from each paragraph's first letter with a direction, or left to right
+	TextDirectionLTR
+	TextDirectionRTL
 )
 
 // TextOverflow controls how text behaves when it exceeds MaxLines. Wrap and
@@ -392,6 +407,7 @@ type Style struct {
 	Weight     FontStyle // FontInherit (0) inherits
 	Color      color.Color
 	Align      TextAlign
+	Direction  TextDirection
 	LineHeight float64 // line height multiplier; 0 inherits, default 1.0
 	MaxLines   int     // 0 inherits; MaxLinesUnlimited for no limit
 	Overflow   TextOverflow
@@ -415,6 +431,9 @@ func mergeStyle(base, override Style) Style {
 	}
 	if override.Align != 0 {
 		base.Align = override.Align
+	}
+	if override.Direction != 0 {
+		base.Direction = override.Direction
 	}
 	if override.LineHeight != 0 {
 		base.LineHeight = override.LineHeight

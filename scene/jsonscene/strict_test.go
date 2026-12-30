@@ -100,6 +100,7 @@ func TestFullRoundTrip(t *testing.T) {
 		&demy.TextNode{Text: "t", Class: "c", Style: demy.Style{
 			Font: "f", Size: 9, Weight: demy.FontRegular | demy.FontItalic, Align: demy.TextAlignLeft,
 			LineHeight: 1.5, MaxLines: demy.MaxLinesUnlimited, Overflow: demy.TextOverflowWrap,
+			Direction: demy.TextDirectionRTL,
 		}},
 		&demy.GridNode{RowGap: 1, ColGap: 2, Padding: 3,
 			Columns:  []demy.GridTrack{demy.GridFixed(5), demy.GridAuto(), demy.GridFr(2)},

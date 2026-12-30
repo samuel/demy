@@ -98,7 +98,7 @@ func TestFallbackFaces(t *testing.T) {
 		{"x\u0301", []int32{2, 2}},              // only NotoSans has both
 		{"b\u0323", []int32{0, 2}},              // no face has both; the mark is still shown
 		{"a\u05d1\u05bc", []int32{0, 1, 1}},     // point after its letter
-		{"\u05d1\u05bca", []int32{1, 1, 0}},     // runs in both orders
+		{"\u05d1\u05bca", []int32{0, 1, 1}},     // right to left
 		{"a\u200db", []int32{0, 0, 0}},          // joiners
 		{"\u200d☀\u200da", []int32{0, 3, 3, 0}}, // joiners at the start and after a fallback
 	}

@@ -101,6 +101,7 @@ func TestBuiltinsRejectBadArguments(t *testing.T) {
 		"line height str":   `Text("x", Style(line_height="1.2"))`,
 		"bad weight":        `Text("x", Style(weight="semibold"))`,
 		"bad align":         `Text("x", Style(align="centre"))`,
+		"bad direction":     `Text("x", Style(direction="up"))`,
 		"bad overflow":      `Text("x", Style(overflow="elipsis"))`,
 		"max lines < -1":    `Text("x", Style(max_lines=-2))`,
 		"unknown field":     `Text("x", Style(colour="#000000"))`,

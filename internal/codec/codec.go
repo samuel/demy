@@ -129,7 +129,10 @@ var (
 		demy.ZAlignBottomLeading, "bottom-leading", demy.ZAlignBottom, "bottom",
 		demy.ZAlignBottomTrailing, "bottom-trailing")
 	TextAlign = NewEnum("text alignment", demy.TextAlignInherit,
-		demy.TextAlignLeft, "left", demy.TextAlignCenter, "center", demy.TextAlignRight, "right")
+		demy.TextAlignLeft, "left", demy.TextAlignCenter, "center", demy.TextAlignRight, "right",
+		demy.TextAlignStart, "start", demy.TextAlignEnd, "end")
+	TextDirection = NewEnum("text direction", demy.TextDirectionInherit,
+		demy.TextDirectionAuto, "auto", demy.TextDirectionLTR, "ltr", demy.TextDirectionRTL, "rtl")
 	Overflow = NewEnum("overflow", demy.TextOverflowInherit,
 		demy.TextOverflowWrap, "wrap", demy.TextOverflowClip, "clip", demy.TextOverflowEllipsis, "ellipsis")
 	Dither = NewEnum("dither", demy.NoDithering,

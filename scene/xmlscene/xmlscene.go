@@ -379,6 +379,7 @@ func (b *elem) style(s demy.Style) {
 	b.float("line-height", s.LineHeight)
 	b.int("max-lines", s.MaxLines)
 	b.str("overflow", codec.Overflow.Encode(s.Overflow, &b.err))
+	b.str("direction", codec.TextDirection.Encode(s.Direction, &b.err))
 }
 
 func encodeEmpty(enc *xml.Encoder, start xml.StartElement) error {
@@ -535,7 +536,7 @@ type unmarshalCtx struct {
 }
 
 // styleAttrs lists the attributes shared by <text> and <style>.
-var styleAttrs = []string{"font", "size", "weight", "color", "align", "line-height", "max-lines", "overflow"}
+var styleAttrs = []string{"font", "size", "weight", "color", "align", "line-height", "max-lines", "overflow", "direction"}
 
 // allowedAttrs lists the attributes each element accepts.
 var allowedAttrs = map[string][]string{
@@ -738,6 +739,7 @@ func (a *attrs) style() demy.Style {
 		LineHeight: a.float("line-height"),
 		MaxLines:   a.int("max-lines"),
 		Overflow:   codec.Overflow.Decode(a.str("overflow"), &err),
+		Direction:  codec.TextDirection.Decode(a.str("direction"), &err),
 	}
 	if err != nil && a.err == nil {
 		a.err = err

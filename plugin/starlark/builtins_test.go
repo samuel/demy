@@ -149,14 +149,14 @@ func TestStyleFields(t *testing.T) {
 	cfg := testCfg()
 	cfg.Styles = map[string]demy.Style{"base": {Font: "sans", Size: 10, MaxLines: 2}}
 	src := `def render(d): return Text("x", Style(size=14, line_height=1.5,
-    color=Red, weight="bold-italic", align="center", overflow="ellipsis", base="base"))`
+    color=Red, weight="bold-italic", align="center", direction="rtl", overflow="ellipsis", base="base"))`
 	n, err := run(t, &starlarkplugin.Environment{}, cfg, src, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := demy.Style{
 		Font: "sans", Size: 14, LineHeight: 1.5, Color: demy.Red, MaxLines: 2,
-		Weight: demy.FontBold | demy.FontItalic, Align: demy.TextAlignCenter, Overflow: demy.TextOverflowEllipsis,
+		Weight: demy.FontBold | demy.FontItalic, Align: demy.TextAlignCenter, Direction: demy.TextDirectionRTL, Overflow: demy.TextOverflowEllipsis,
 	}
 	if got := n.(*demy.TextNode).Style; got != want { //nolint:forcetypeassert // test
 		t.Errorf("style = %+v\nwant    %+v", got, want)

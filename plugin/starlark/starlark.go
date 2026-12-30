@@ -51,11 +51,12 @@
 //	Nodes:        Text(s, style_or_class...), ImageKey(key, ...), Barcode(content, ...),
 //	              Spacer(weight?), Divider(size=, color=)
 //	Style:        Style(base=, font=, size=, weight=, color=, align=, line_height=,
-//	              max_lines=, overflow=)
+//	              max_lines=, overflow=, direction=)
 //	              base= copies a named style from Config.Styles (it must exist);
 //	              other fields override it. weight is "regular", "thin" … "black",
 //	              optionally suffixed with "-italic", or "italic"; align is "left",
-//	              "center", or "right"; overflow is "wrap", "clip", or "ellipsis";
+//	              "center", "right", "start", or "end"; direction is "auto", "ltr",
+//	              or "rtl"; overflow is "wrap", "clip", or "ellipsis";
 //	              max_lines=-1 is unlimited. size= is ignored for bitmap fonts.
 //	Class:        Class(name) references a named style resolved at render time,
 //	              including styles from the script's own styles dict.
@@ -874,7 +875,7 @@ func builtinStyle(args sl.Tuple, kwargs []sl.Tuple, cfg demy.Config) (sl.Value, 
 			if err == nil && s.MaxLines < demy.MaxLinesUnlimited {
 				err = fmt.Errorf("max_lines %d must be at least -1 (-1 is unlimited)", s.MaxLines)
 			}
-		case "weight", "align", "overflow":
+		case "weight", "align", "overflow", "direction":
 			if str, err = toString(key, val); err != nil {
 				break
 			}
@@ -885,6 +886,8 @@ func builtinStyle(args sl.Tuple, kwargs []sl.Tuple, cfg demy.Config) (sl.Value, 
 				s.Align, err = codec.TextAlign.Parse(str)
 			case "overflow":
 				s.Overflow, err = codec.Overflow.Parse(str)
+			case "direction":
+				s.Direction, err = codec.TextDirection.Parse(str)
 			}
 		default:
 			err = fmt.Errorf("unknown field %q", key)

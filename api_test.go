@@ -71,17 +71,18 @@ func TestUnknownEnums(t *testing.T) {
 	st := Style{Font: "f", Size: 10}
 	with := func(f func(*Style)) Node { s := st; f(&s); return Text("x", s) }
 	for name, n := range map[string]Node{
-		"vstack align":  VStack(AlignBaseline + 1),
-		"hstack align":  HStack(Alignment(-1)),
-		"zstack align":  ZStack(ZAlignBottomTrailing + 1),
-		"image scale":   Image(img, ImageStretch+1),
-		"image dither":  Image(img, Atkinson+1),
-		"barcode type":  Barcode("x", BarcodeType(1)),
-		"barcode level": Barcode("x", ECLevelHigh+1),
-		"font weight":   with(func(s *Style) { s.Weight = FontBlack + 1 }),
-		"font flag":     with(func(s *Style) { s.Weight = 1 << 9 }),
-		"text align":    with(func(s *Style) { s.Align = TextAlignRight + 1 }),
-		"text overflow": with(func(s *Style) { s.Overflow = -1 }),
+		"vstack align":   VStack(AlignBaseline + 1),
+		"hstack align":   HStack(Alignment(-1)),
+		"zstack align":   ZStack(ZAlignBottomTrailing + 1),
+		"image scale":    Image(img, ImageStretch+1),
+		"image dither":   Image(img, Atkinson+1),
+		"barcode type":   Barcode("x", BarcodeType(1)),
+		"barcode level":  Barcode("x", ECLevelHigh+1),
+		"font weight":    with(func(s *Style) { s.Weight = FontBlack + 1 }),
+		"font flag":      with(func(s *Style) { s.Weight = 1 << 9 }),
+		"text align":     with(func(s *Style) { s.Align = TextAlignEnd + 1 }),
+		"text direction": with(func(s *Style) { s.Direction = TextDirectionRTL + 1 }),
+		"text overflow":  with(func(s *Style) { s.Overflow = -1 }),
 	} {
 		if _, err := buildNode(n, cfg, nil); err == nil || !strings.Contains(err.Error(), "unknown") {
 			t.Errorf("%s: err = %v, want an unknown value error", name, err)

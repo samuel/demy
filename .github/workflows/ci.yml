@@ -51,6 +51,8 @@ jobs:
         include:
           - pkg: .
             target: FuzzParseBDF
+          - pkg: .
+            target: FuzzBidi
           - pkg: ./scene/jsonscene
             target: FuzzUnmarshalRender
           - pkg: ./scene/xmlscene

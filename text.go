@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"unicode"
 
 	"github.com/go-text/typesetting/di"
 	"github.com/go-text/typesetting/font"
@@ -33,6 +34,7 @@ type textLine struct {
 	glyphs   []placedGlyph
 	width    float64
 	baseline float64 // from the top of the text
+	rtl      bool    // in a right-to-left paragraph
 }
 
 type placedGlyph struct {
@@ -169,6 +171,120 @@ var shapingLanguage = language.NewLanguage("en")
 // maxWrapWidth stands in for an unbounded width.
 const maxWrapWidth = fixed.Int26_6(math.MaxInt32 >> 1)
 
+// wrappedLine is a line of shaped runs in visual order.
+type wrappedLine struct {
+	runs []shaping.Output
+	rtl  bool
+}
+
+// newWrappedLine puts the runs of a line in visual order. The spaces that end
+// its text go at the end of the line in the paragraph's direction, whatever
+// text they follow, and the last is dropped. The ellipsis, if the last run is
+// one, goes after them.
+func newWrappedLine(l shaping.Line, text []rune, levels []int8, rtl, hasEllipsis bool) wrappedLine {
+	runs := slices.Clone(l)
+	var ellipsis []shaping.Output
+	if hasEllipsis {
+		runs, ellipsis = runs[:len(runs)-1], runs[len(runs)-1:]
+	}
+
+	var spaces []shaping.Output
+	isSpace := func(g shaping.Glyph) bool { return g.Width == 0 && unicode.IsSpace(text[g.TextIndex()]) }
+	for len(runs) > 0 {
+		run := &runs[len(runs)-1]
+		all, n := run.Glyphs, 0
+		if run.Direction == di.DirectionRTL {
+			for n < len(all) && isSpace(all[n]) {
+				n++
+			}
+		} else {
+			for n < len(all) && isSpace(all[len(all)-1-n]) {
+				n++
+			}
+		}
+		if n == 0 {
+			break
+		}
+		end := *run
+		if run.Direction == di.DirectionRTL {
+			end.Glyphs, run.Glyphs = all[:n], all[n:]
+		} else {
+			end.Glyphs, run.Glyphs = all[len(all)-n:], all[:len(all)-n]
+		}
+		if len(spaces) == 0 {
+			end.Glyphs = end.Glyphs[1:]
+		}
+		spaces = append(spaces, end)
+		if len(run.Glyphs) > 0 {
+			break
+		}
+		runs = runs[:len(runs)-1]
+	}
+
+	line := wrappedLine{rtl: rtl}
+	if levels == nil {
+		line.runs = runs
+	} else {
+		runLevels := make([]int8, len(runs))
+		for i, run := range runs {
+			runLevels[i] = rangeLevel(levels[run.Runes.Offset:run.Runes.Offset+run.Runes.Count], rtl)
+		}
+		for _, i := range visualOrder(runLevels) {
+			line.runs = append(line.runs, runs[i])
+		}
+	}
+	if rtl {
+		line.runs = slices.Concat(ellipsis, spaces, line.runs)
+	} else {
+		line.runs = slices.Concat(line.runs, spaces, ellipsis)
+	}
+	return line
+}
+
+// rangeLevel returns the level of a run's characters.
+func rangeLevel(levels []int8, rtl bool) int8 {
+	for _, l := range levels {
+		if l != levelRemoved {
+			return l
+		}
+	}
+	if rtl {
+		return 1
+	}
+	return 0
+}
+
+// appendByLevel appends run to dst, split where the embedding level changes.
+func appendByLevel(dst []shaping.Input, run shaping.Input, levels []int8) []shaping.Input {
+	cur := int8(levelRemoved)
+	for i := run.RunStart; i < run.RunEnd; i++ {
+		l := levels[i]
+		if l == levelRemoved || l == cur {
+			continue
+		}
+		if cur != levelRemoved {
+			part := run
+			part.RunEnd = i
+			dst = append(dst, part)
+			run.RunStart = i
+		}
+		cur = l
+	}
+	return append(dst, run)
+}
+
+// physical resolves a to left, center, or right in a paragraph's direction.
+func (a TextAlign) physical(rtl bool) TextAlign {
+	switch a {
+	case TextAlignLeft, TextAlignCenter, TextAlignRight:
+		return a
+	}
+	if rtl != (a == TextAlignEnd) {
+		return TextAlignRight
+	}
+	return TextAlignLeft
+}
+
 // layoutText shapes and wraps s in ff to width (unbounded for no wrapping),
 // keeping at most maxLines lines (0 for no limit). With ellipsis, a truncated
 // last line ends in "…". Lines are separated by "\n", "\r\n", or "\r", and
@@ -205,11 +321,12 @@ func (ff *FontFamily) layoutText(s string, st Style, size, width float64) textLa
 		faces[i] = ts.face(fs.face)
 	}
 	sizeFixed := fixed.I(int(primary.Upem()))
-	shape := func(runes []rune) []shaping.Output {
+	// shape returns the runs of a paragraph, each at one of its levels.
+	shape := func(runes []rune, dir di.Direction, levels []int8) []shaping.Output {
 		in := shaping.Input{
 			Text:      runes,
 			RunEnd:    len(runes),
-			Direction: di.DirectionLTR,
+			Direction: dir,
 			Face:      faces[0],
 			Size:      sizeFixed,
 			Language:  shapingLanguage,
@@ -223,19 +340,21 @@ func (ff *FontFamily) layoutText(s string, st Style, size, width float64) textLa
 			}
 			runs = split
 		}
+		if levels != nil {
+			var split []shaping.Input
+			for _, run := range runs {
+				split = appendByLevel(split, run, levels)
+			}
+			runs = split
+		}
 		for _, run := range runs {
 			outs = append(outs, ts.shaper.Shape(run))
 		}
 		return outs
 	}
-	var cfg shaping.WrapConfig
-	if st.MaxLines > 0 && st.Overflow == TextOverflowEllipsis {
-		if outs := shape([]rune("…")); len(outs) == 1 {
-			cfg.Truncator = outs[0]
-		}
-	}
+	ellipsis := st.MaxLines > 0 && st.Overflow == TextOverflowEllipsis
 
-	var lines []shaping.Line
+	var lines []wrappedLine
 	for i, para := range paras {
 		remaining := st.MaxLines - len(lines)
 		if st.MaxLines > 0 && remaining <= 0 {
@@ -243,17 +362,28 @@ func (ff *FontFamily) layoutText(s string, st Style, size, width float64) textLa
 		}
 		runes := []rune(strings.ReplaceAll(para, "\t", " "))
 		if len(runes) == 0 {
-			lines = append(lines, nil)
+			lines = append(lines, wrappedLine{})
 			continue
 		}
-		c := cfg
-		if st.MaxLines > 0 && st.Overflow == TextOverflowEllipsis {
-			c.TruncateAfterLines = remaining
-			c.TextContinues = i < len(paras)-1
+		rtl, levels := resolveBidi(runes, st.Direction)
+		cfg := shaping.WrapConfig{
+			Direction:                     di.DirectionLTR,
+			DisableTrailingWhitespaceTrim: true, // newWrappedLine trims
 		}
-		wrapped, _ := ts.wrapper.WrapParagraphF(c, maxW, runes, shaping.NewSliceIterator(shape(runes)))
-		for _, l := range wrapped {
-			lines = append(lines, slices.Clone(l))
+		if rtl {
+			cfg.Direction = di.DirectionRTL
+		}
+		if ellipsis {
+			cfg.TruncateAfterLines = remaining
+			cfg.TextContinues = i < len(paras)-1
+			if outs := shape([]rune("…"), cfg.Direction, nil); len(outs) == 1 {
+				cfg.Truncator = outs[0]
+			}
+		}
+		wrapped, truncated := ts.wrapper.WrapParagraphF(cfg, maxW, runes, shaping.NewSliceIterator(shape(runes, cfg.Direction, levels)))
+		for li, l := range wrapped {
+			hasEllipsis := ellipsis && li == remaining-1 && (truncated > 0 || cfg.TextContinues)
+			lines = append(lines, newWrappedLine(l, runes, levels, rtl, hasEllipsis))
 		}
 	}
 	if st.MaxLines > 0 && len(lines) > st.MaxLines {
@@ -273,17 +403,16 @@ func (ff *FontFamily) layoutText(s string, st Style, size, width float64) textLa
 		// A line is as tall as the tallest face on it, and at least as tall as
 		// the primary face.
 		m := metrics[0]
-		for _, out := range l {
+		for _, out := range l.runs {
 			m = m.max(metrics[slices.Index(faces, out.Face)])
 		}
 		a := m.ascent
 		if i > 0 {
 			a *= stretch
 		}
-		tl := textLine{baseline: y + a}
-		slices.SortFunc(l, func(a, b shaping.Output) int { return int(a.VisualIndex - b.VisualIndex) })
+		tl := textLine{baseline: y + a, rtl: l.rtl}
 		var x float64
-		for _, out := range l {
+		for _, out := range l.runs {
 			face := int32(slices.Index(faces, out.Face))
 			for _, g := range out.Glyphs {
 				tl.glyphs = append(tl.glyphs, placedGlyph{
@@ -354,7 +483,7 @@ func (ff *FontFamily) outline(fs faceStyle, id font.GID) []opentype.Segment {
 func (ff *FontFamily) drawText(p *painter, lay *textLayout, st Style, x, y, width, scale float64) {
 	for _, l := range lay.lines {
 		lx := x
-		switch st.Align {
+		switch st.Align.physical(l.rtl) {
 		case TextAlignCenter:
 			lx += (width - l.width) / 2
 		case TextAlignRight:

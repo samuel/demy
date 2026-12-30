@@ -78,6 +78,7 @@ type Style struct {
 	LineHeight float64 `json:"line_height,omitzero"`
 	MaxLines   int     `json:"max_lines,omitzero"`
 	Overflow   string  `json:"overflow,omitempty"`
+	Direction  string  `json:"direction,omitempty"`
 }
 
 // Scene is the top-level JSON envelope for a node tree with embedded style definitions.
@@ -305,6 +306,7 @@ func styleToScene(s demy.Style) (Style, error) {
 		LineHeight: s.LineHeight,
 		MaxLines:   s.MaxLines,
 		Overflow:   codec.Overflow.Encode(s.Overflow, &err),
+		Direction:  codec.TextDirection.Encode(s.Direction, &err),
 	}
 	return st, err
 }
@@ -473,6 +475,7 @@ func parseStyle(ss *Style) (demy.Style, error) {
 		LineHeight: ss.LineHeight,
 		MaxLines:   ss.MaxLines,
 		Overflow:   codec.Overflow.Decode(ss.Overflow, &err),
+		Direction:  codec.TextDirection.Decode(ss.Direction, &err),
 	}
 	return st, err
 }

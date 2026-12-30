@@ -167,20 +167,28 @@ demy.Style{
     Size:       12,                        // points
     Weight:     demy.FontBold,
     Color:      demy.DarkGray,
-    Align:      demy.TextAlignCenter,      // TextAlignLeft, TextAlignCenter, TextAlignRight
+    Align:      demy.TextAlignCenter,      // or Start (default), End, Left, Right
+    Direction:  demy.TextDirectionAuto,    // TextDirectionAuto, TextDirectionLTR, TextDirectionRTL
     LineHeight: 1.2,                       // multiplier; default 1.0
     MaxLines:   2,                         // MaxLinesUnlimited for no limit
     Overflow:   demy.TextOverflowEllipsis, // TextOverflowWrap, TextOverflowClip, TextOverflowEllipsis
 }
 ```
 
-Zero-valued fields inherit (`FontInherit`, `TextAlignInherit`, `TextOverflowInherit`,
+Zero-valued fields inherit (`FontInherit`, `TextAlignInherit`, `TextDirectionInherit`, `TextOverflowInherit`,
 `MaxLines: 0`), so any field can be set back to its default over a class:
-`demy.Style{Weight: demy.FontRegular, Align: demy.TextAlignLeft, MaxLines: demy.MaxLinesUnlimited}`.
+`demy.Style{Weight: demy.FontRegular, Align: demy.TextAlignStart, MaxLines: demy.MaxLinesUnlimited}`.
+
+Each paragraph (text between line breaks) has a direction, which sets the order of its Latin,
+Hebrew, Arabic, and other parts. By default it comes from the paragraph's first letter;
+`Direction` sets it, such as for a right-to-left sentence that starts with a Latin name.
+`TextAlignStart` is the left side of a left-to-right paragraph and the right side of a
+right-to-left one, `TextAlignEnd` is the other side, and `TextAlignLeft` and `TextAlignRight`
+don't depend on the direction. Bitmap fonts are always left to right.
 
 Text is sanitized before layout: each invalid UTF-8 byte, and each control character other
-than tab, line feed, and carriage return, becomes U+FFFD (�). Line feeds and carriage returns
-break lines.
+than tab, line feed, and carriage return, becomes U+FFFD (�). Line feeds, carriage returns,
+and Unicode line and paragraph separators break lines.
 
 A `Text` may be at most 8192 bytes of UTF-8 after sanitizing, and all text in a tree at most
 65536 bytes, counting each use of a shared node; longer text fails to render.
@@ -561,7 +569,7 @@ Globals:
 |----------|-------|
 | Layout | `VStack`, `HStack`, `ZStack`, `Box`, `Frame`, `Spacer`, `Weighted(weight, child)`, `Divider(size=, color=)`, `Grid`, `GridRow` |
 | Widgets | `Text(s, style_or_class...)`, `ImageKey`, `Barcode` |
-| Style | `Style(base=, font=, size=, weight=, color=, align=, line_height=, max_lines=, overflow=)` (`base=` copies a `Config.Styles` entry for the other fields to override; `max_lines=-1` is unlimited); `Class(name)` |
+| Style | `Style(base=, font=, size=, weight=, color=, align=, direction=, line_height=, max_lines=, overflow=)` (`base=` copies a `Config.Styles` entry for the other fields to override; `max_lines=-1` is unlimited); `Class(name)` |
 | Options | `Gap`, `Padding`, `Background`, `Border(width, color?)`, `CornerRadius`, `Children`, `Clip`, `Columns`, `Rows`, `RowGap`, `ColGap` |
 | Grid tracks | `GridFixed`, `GridAuto`, `GridFr` |
 | Alignment | `AlignStart`, `AlignCenter`, `AlignEnd`, `AlignBaseline`; `ZAlignTopLeading` … `ZAlignBottomTrailing` |
@@ -588,10 +596,8 @@ address.
 - **Missing characters aren't errors.** A character that neither a font nor its fallbacks have
   renders as the font's `.notdef` glyph, usually an empty box. Bitmap fonts use `DEFAULT_CHAR`,
   then a blank advance.
-- **Paragraphs are left to right.** Right-to-left text (Arabic, Hebrew) is shaped right to
-  left within a run, but the base direction of every paragraph is left to right. A
-  right-to-left paragraph with more than one run (numbers, Latin text, punctuation) puts its
-  runs in the wrong visual order, and `TextAlignInherit` aligns it left.
+- **Bitmap fonts are left to right.** They draw characters in the order of the string, without
+  joining Arabic letters, so right-to-left text needs a vector font.
 - **Some inputs must be trusted.** Vector fonts are parsed without extra checks, and Starlark
   scripts' memory isn't limited; see [Security and untrusted input](#security-and-untrusted-input).
 

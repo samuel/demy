@@ -173,6 +173,7 @@ func TestEnumTables(t *testing.T) {
 	t.Run("Align", func(t *testing.T) { checkEnum(t, Align, demy.Alignment(99)) })
 	t.Run("ZAlign", func(t *testing.T) { checkEnum(t, ZAlign, demy.ZAlignment(99)) })
 	t.Run("TextAlign", func(t *testing.T) { checkEnum(t, TextAlign, demy.TextAlign(99)) })
+	t.Run("TextDirection", func(t *testing.T) { checkEnum(t, TextDirection, demy.TextDirection(99)) })
 	t.Run("Overflow", func(t *testing.T) { checkEnum(t, Overflow, demy.TextOverflow(99)) })
 	t.Run("Dither", func(t *testing.T) { checkEnum(t, Dither, demy.Dither(99)) })
 	t.Run("ImageScale", func(t *testing.T) { checkEnum(t, ImageScale, demy.ImageScale(99)) })

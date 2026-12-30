@@ -207,6 +207,14 @@ func TestBidiLongInput(t *testing.T) {
 	}
 }
 
+// TestBidiOverridePDI checks that an override applies to a PDI (X6a).
+func TestBidiOverridePDI(t *testing.T) {
+	_, levels := resolveBidi([]rune("\u202e\u0301\u202da\u202c\u2069\u202da"), TextDirectionLTR)
+	if want := []int8{-1, 1, -1, 2, -1, 1, -1, 2}; !slices.Equal(levels, want) {
+		t.Errorf("levels = %v, want %v", levels, want)
+	}
+}
+
 // FuzzBidi compares levels with go-text's, which tells left to right and right
 // to left characters apart. Each byte picks a character, together covering
 // every bidi class.
@@ -227,6 +235,10 @@ func FuzzBidi(f *testing.F) {
 		text := make([]rune, len(in))
 		for i, b := range in {
 			text[i] = alphabet[int(b)%len(alphabet)]
+		}
+		// go-text doesn't apply overrides to a PDI, as rule X6a says to.
+		if slices.Contains(text, '\u2069') && (slices.Contains(text, '\u202d') || slices.Contains(text, '\u202e')) {
+			return
 		}
 		dir, goDir := TextDirectionLTR, gobidi.LeftToRight
 		if rtl {

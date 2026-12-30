@@ -89,7 +89,7 @@ directly. In a `Grid` a skipped child takes no cell, so later children move up o
 
 | Constructor | Options |
 |-------------|---------|
-| `VStack(opts...)` / `HStack(opts...)` | `Gap`, `Padding`, `AlignStart`/`AlignCenter`/`AlignEnd`, children |
+| `VStack(opts...)` / `HStack(opts...)` | `Gap`, `Padding`, `AlignStart`/`AlignCenter`/`AlignEnd`/`AlignBaseline`, children |
 | `ZStack(opts...)` | `ZAlignTopLeading` (default), `ZAlignTop`, …, `ZAlignBottomTrailing`, children |
 | `Box(opts...)` | `Padding`, `Background(color)`, `Border(width, color)` (insets children by its width), `CornerRadius`, `Clip` (rectangular, ignores corner radius), children |
 | `Frame(w, h, children...)` | constrains children to exactly w×h and clips to its bounds |
@@ -100,9 +100,19 @@ directly. In a `Grid` a skipped child takes no cell, so later children move up o
 | `GridRow(children...)` | optional grouping of one row's cells; flattened by `Grid` |
 
 An `HStack` gives each child its natural width (its size with no width limit), limited to the
-stack's width. If the children don't fit, the ones that aren't `Frame`, `Spacer`, or `Weighted`
-shrink in proportion to that width. An `Image` in an `HStack` keeps its natural size (scaled to
+stack's width. If the children don't fit, the widest ones that aren't `Frame`, `Spacer`, or
+`Weighted` shrink to a common width at which they do, so a short label beside a long value keeps
+its size. An `Image` in an `HStack` keeps its natural size (scaled to
 the stack's height when it has one); wrap it in `Weighted` to fill the remaining width.
+
+A stack with `Spacer` or `Weighted` children fills the size available along its axis. Where that
+size has no limit (the height inside a `VStack`, or the width inside an `HStack`), the stack is
+just large enough for every `Weighted` child's share to hold its natural size.
+
+`AlignBaseline` lines up the first line of text in each child of an `HStack`, for text of
+different sizes such as "23.4 °C". Children without text rest their bottom edge on the baseline,
+and `Weighted` children keep their own height instead of filling the stack's. Scenes spell it
+`"baseline"`.
 
 ### Grid
 
@@ -114,7 +124,7 @@ All grids in a tree may have at most 32768 tracks and cells in total.
 | Track | Meaning |
 |-------|---------|
 | `GridFixed(px)` | exact size |
-| `GridAuto()` | max content size in that column/row; an Auto column is at most an even share (with the other Auto and Fr columns) of the width left after Fixed columns |
+| `GridAuto()` | max content size in that column/row. If the columns don't fit, the widest Auto columns shrink to a common width; each `GridFr` column counts as one of the widest, so it keeps a share |
 | `GridFr(w)` | proportional share of remaining space (like CSS `fr`; weight 0 is treated as 1); Fr rows size to content when the grid's height is unbounded, such as inside a `VStack` |
 
 ```go
@@ -278,7 +288,9 @@ demy.Frame(200, 200,
 ```
 
 A barcode fills its allocated space, scaled by a whole number of physical pixels per module and
-centered, so modules stay sharp at any display scale. Content that can't be encoded, or a space
+centered, so modules stay sharp at any display scale. The space includes the white margin of 4
+modules on each side that scanners need, so the smallest QR code (21×21 modules) needs at least
+29×29 physical pixels. Content that can't be encoded, or a space
 too small for one pixel per module (including no space at all), is a render error rather than a
 silently missing code. A barcode inside a `Frame` or clipped `Box` that is clipped away
 entirely isn't drawn, like any other clipped content. `BarcodeTypeQR` is the only (and default) type. Error
@@ -516,7 +528,7 @@ Globals:
 | Style | `Style(base=, font=, size=, weight=, color=, align=, line_height=, max_lines=, overflow=)` (`base=` copies a `Config.Styles` entry for the other fields to override; `max_lines=-1` is unlimited); `Class(name)` |
 | Options | `Gap`, `Padding`, `Background`, `Border`, `CornerRadius`, `Children`, `Clip`, `Columns`, `Rows`, `RowGap`, `ColGap` |
 | Grid tracks | `GridFixed`, `GridAuto`, `GridFr` |
-| Alignment | `AlignStart`, `AlignCenter`, `AlignEnd`; `ZAlignTopLeading` … `ZAlignBottomTrailing` |
+| Alignment | `AlignStart`, `AlignCenter`, `AlignEnd`, `AlignBaseline`; `ZAlignTopLeading` … `ZAlignBottomTrailing` |
 | Images | `ImageFit`, `ImageFill`, `ImageStretch`, `FloydSteinberg`, `Atkinson` |
 | Barcodes | `BarcodeTypeQR`, `ECLevelLow`, `ECLevelMedium`, `ECLevelQuartile`, `ECLevelHigh` |
 | Colors | `Foreground`, `Accent`, `Muted` (roles); `Black`, `DarkGray`, `LightGray`, `White`, `Red`, `Yellow`, `Green`, `Blue`, `Orange` |

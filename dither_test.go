@@ -37,7 +37,7 @@ func TestDitherSubImage(t *testing.T) {
 	draw.Draw(flat, flat.Bounds(), sub, sub.Bounds().Min, draw.Src)
 	q := mustQuantizer(t, PaletteGray4)
 	for _, algo := range []Dither{NoDithering, FloydSteinberg, Atkinson} {
-		a, b := q.grayIndices(sub, algo), q.grayIndices(flat, algo)
+		a, b := q.grayIndices(nil, sub, algo), q.grayIndices(nil, flat, algo)
 		for i := range a {
 			if a[i] != b[i] {
 				t.Fatalf("dither %d: index %d = %d, want %d", algo, i, a[i], b[i])
@@ -48,7 +48,7 @@ func TestDitherSubImage(t *testing.T) {
 
 func TestDitherNoneMatchesNearest(t *testing.T) {
 	src := gradient(256, 1)
-	out := ditherNone(src, testPalette)
+	out := ditherNone(nil, src, testPalette)
 	for x := range 256 {
 		if want := nearestPalette(float64(src.Pix[x]), testPalette); int(out[x]) != want {
 			t.Fatalf("value %d → %d, want %d", src.Pix[x], out[x], want)
@@ -61,7 +61,7 @@ func TestToGrayCompositesOverWhite(t *testing.T) {
 	img.SetRGBA(0, 0, color.RGBA{})                                   // transparent
 	img.SetRGBA(1, 0, color.RGBA{A: 0x80})                            // half-transparent black
 	img.SetRGBA(2, 0, color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff}) // opaque white
-	g := toGray(img)
+	g := toGray(nil, img)
 	if got := g.GrayAt(0, 0).Y; got != 255 {
 		t.Errorf("transparent = %d, want 255", got)
 	}
@@ -86,7 +86,7 @@ func TestDitherRGBAKeepsAlpha(t *testing.T) {
 				}
 			}
 		}
-		mustQuantizer(t, pal).ditherRGBA(img, img.Bounds(), FloydSteinberg)
+		mustQuantizer(t, pal).ditherRGBA(nil, img, img.Bounds(), FloydSteinberg)
 		var black, white int
 		for y := range 4 {
 			for x := range 8 {
@@ -128,7 +128,7 @@ func TestQuantizeColorExact(t *testing.T) {
 		q := mustQuantizer(t, pal)
 		for i, c := range q.colors {
 			for _, algo := range []Dither{NoDithering, FloydSteinberg, Atkinson} {
-				for _, v := range q.colorIndices(solidRGBA(6, 4, c), image.Rect(0, 0, 6, 4), algo) {
+				for _, v := range q.colorIndices(nil, solidRGBA(6, 4, c), image.Rect(0, 0, 6, 4), algo) {
 					if int(v) != i {
 						t.Fatalf("%s: color %d with dither %d → %d", name, i, algo, v)
 					}
@@ -162,7 +162,7 @@ func TestQuantizeRedGradient(t *testing.T) {
 		}
 	}
 	counts := make([]int, 3)
-	for _, v := range q.colorIndices(img, img.Bounds(), FloydSteinberg) {
+	for _, v := range q.colorIndices(nil, img, img.Bounds(), FloydSteinberg) {
 		counts[v]++
 	}
 	if counts[0] != 0 || counts[1] == 0 || counts[2] == 0 {
@@ -182,7 +182,7 @@ func TestQuantizeUnreachableColorBounded(t *testing.T) {
 			img.SetRGBA(x, y, color.RGBA{255, 255, 255, 255})
 		}
 	}
-	idx := q.colorIndices(img, img.Bounds(), FloydSteinberg)
+	idx := q.colorIndices(nil, img, img.Bounds(), FloydSteinberg)
 	var off int
 	for y := range h {
 		for x := w/2 + 4; x < w; x++ {

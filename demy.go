@@ -424,6 +424,11 @@ const (
 	AlignStart Alignment = iota
 	AlignCenter
 	AlignEnd
+	// AlignBaseline lines up the first line of text in each child of an
+	// HStack, or the bottom edge of a child without text. Weighted children
+	// keep their own height instead of filling the stack's. A VStack treats
+	// it as AlignStart.
+	AlignBaseline
 )
 
 func (Alignment) demyOption() {}
@@ -692,8 +697,9 @@ const (
 )
 
 // BarcodeNode renders a barcode. The Barcode constructor defaults to
-// BarcodeTypeQR with ECLevelMedium. Rendering fails if the barcode's space is
-// too small for one physical pixel per module.
+// BarcodeTypeQR with ECLevelMedium. A QR code is drawn with the white margin of
+// 4 modules on each side that scanners need. Rendering fails if the barcode's
+// space is too small for one physical pixel per module, including the margin.
 type BarcodeNode struct {
 	Content string
 	Type    BarcodeType

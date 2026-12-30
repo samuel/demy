@@ -77,6 +77,9 @@ func TestEnum(t *testing.T) {
 	if v, err := Align.Parse(""); err != nil || v != demy.AlignStart {
 		t.Errorf(`Parse("") = %v, %v`, v, err)
 	}
+	if v, err := Align.Parse("baseline"); err != nil || v != demy.AlignBaseline {
+		t.Errorf(`Parse("baseline") = %v, %v`, v, err)
+	}
 	if v, err := Align.Parse("end"); err != nil || v != demy.AlignEnd {
 		t.Errorf(`Parse("end") = %v, %v`, v, err)
 	}

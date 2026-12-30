@@ -63,7 +63,7 @@
 //	              CornerRadius(px), Children(nodes or list), Clip,
 //	              Columns(tracks or list), Rows(tracks or list), RowGap(px), ColGap(px)
 //	Grid tracks:  GridFixed(px), GridAuto(), GridFr(weight)
-//	Alignment:    AlignStart, AlignCenter, AlignEnd
+//	Alignment:    AlignStart, AlignCenter, AlignEnd, AlignBaseline
 //	ZAlignment:   ZAlignTopLeading, ZAlignTop, ZAlignTopTrailing, ZAlignLeading,
 //	              ZAlignCenter, ZAlignTrailing, ZAlignBottomLeading, ZAlignBottom,
 //	              ZAlignBottomTrailing
@@ -545,9 +545,10 @@ func newEnv(cfg demy.Config, loc *time.Location, now func() time.Time) sl.String
 		// Clip constant
 		"Clip": &optValue{demy.Clip},
 		// Cross-axis alignment (VStack/HStack)
-		"AlignStart":  &optValue{demy.AlignStart},
-		"AlignCenter": &optValue{demy.AlignCenter},
-		"AlignEnd":    &optValue{demy.AlignEnd},
+		"AlignStart":    &optValue{demy.AlignStart},
+		"AlignCenter":   &optValue{demy.AlignCenter},
+		"AlignEnd":      &optValue{demy.AlignEnd},
+		"AlignBaseline": &optValue{demy.AlignBaseline},
 		// ZStack positioning
 		"ZAlignTopLeading":     &optValue{demy.ZAlignTopLeading},
 		"ZAlignTop":            &optValue{demy.ZAlignTop},

@@ -3,6 +3,27 @@
 All notable changes to demy are listed here. Until v1.0.0, minor releases may include breaking
 changes; they are called out under each release.
 
+## Unreleased (v0.4.0)
+
+Layouts change in this release:
+
+- Stacks with `Spacer` or `Weighted` children fill the size available along their axis in every
+  container. They used to collapse to their other children's size inside a `ZStack`, a centered
+  `VStack`, or another stack.
+- An `HStack` whose children don't fit shrinks the widest first instead of all of them, and Auto
+  grid columns use width that narrower columns leave free.
+- QR codes include the 4 module margin that scanners need. Codes are smaller in the same space,
+  and need 8 more modules of room.
+
+Added:
+
+- `AlignBaseline` lines up text of different sizes in an `HStack` (`"baseline"` in scenes).
+
+Improved:
+
+- Dithering to a gray palette no longer allocates 8 bytes per pixel.
+- `Render` checks its context while quantizing and dithering.
+
 ## Unreleased
 
 Limits for untrusted input:

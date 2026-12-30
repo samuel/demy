@@ -176,10 +176,13 @@ func luminance(r, g, b uint8) uint8 {
 
 // toGray converts an RGBA image to 8-bit grayscale using BT.601 luminance.
 // Translucent pixels are composited over white, matching an unlit e-ink panel.
-func toGray(rgba *image.RGBA) *image.Gray {
+func toGray(rs *renderState, rgba *image.RGBA) *image.Gray {
 	bounds := rgba.Bounds()
 	gray := image.NewGray(bounds)
 	for y := range bounds.Dy() {
+		if rs.stoppedAtRow(y) {
+			break
+		}
 		src := rgba.Pix[y*rgba.Stride : y*rgba.Stride+4*bounds.Dx()]
 		dst := gray.Pix[y*gray.Stride : y*gray.Stride+bounds.Dx()]
 		for x := range dst {
@@ -210,13 +213,13 @@ func compositeOverWhite(rgba *image.RGBA) {
 
 // paletted quantizes rgba, whose pixels may be translucent, to an image of
 // palette indices. rgba is modified.
-func (q *quantizer) paletted(rgba *image.RGBA, algo Dither) *image.Paletted {
+func (q *quantizer) paletted(rs *renderState, rgba *image.RGBA, algo Dither) *image.Paletted {
 	var pix []uint8
 	if q.gray {
-		pix = q.grayIndices(toGray(rgba), algo)
+		pix = q.grayIndices(rs, toGray(rs, rgba), algo)
 	} else {
 		compositeOverWhite(rgba)
-		pix = q.colorIndices(rgba, rgba.Bounds(), algo)
+		pix = q.colorIndices(rs, rgba, rgba.Bounds(), algo)
 	}
 	b := rgba.Bounds()
 	return &image.Paletted{Pix: pix, Stride: b.Dx(), Rect: b, Palette: slices.Clone(q.palette)}
@@ -268,15 +271,15 @@ func ditherKernel(algo Dither) []diffusion {
 
 // grayIndices quantizes src by luminance, returning palette indices with a
 // stride of src's width.
-func (q *quantizer) grayIndices(src *image.Gray, algo Dither) []uint8 {
+func (q *quantizer) grayIndices(rs *renderState, src *image.Gray, algo Dither) []uint8 {
 	if kernel := ditherKernel(algo); kernel != nil {
-		return diffuse(src, q.levels, kernel)
+		return diffuse(rs, src, q.levels, kernel)
 	}
-	return ditherNone(src, q.levels)
+	return ditherNone(rs, src, q.levels)
 }
 
 // ditherNone maps each pixel of src to the index of its nearest palette entry.
-func ditherNone(src *image.Gray, palette []color.Gray) []uint8 {
+func ditherNone(rs *renderState, src *image.Gray, palette []color.Gray) []uint8 {
 	var lut [256]uint8
 	for v := range lut {
 		lut[v] = uint8(nearestPalette(float64(v), palette))
@@ -285,6 +288,9 @@ func ditherNone(src *image.Gray, palette []color.Gray) []uint8 {
 	w := bounds.Dx()
 	out := make([]uint8, w*bounds.Dy())
 	for y := range bounds.Dy() {
+		if rs.stoppedAtRow(y) {
+			break
+		}
 		in := src.Pix[y*src.Stride : y*src.Stride+w]
 		o := out[y*w : (y+1)*w]
 		for x, v := range in {
@@ -297,32 +303,46 @@ func ditherNone(src *image.Gray, palette []color.Gray) []uint8 {
 // diffuse quantizes src to palette indices, spreading each pixel's
 // quantization error to its neighbors according to kernel. Error falling
 // outside the image is dropped.
-func diffuse(src *image.Gray, palette []color.Gray, kernel []diffusion) []uint8 {
+func diffuse(rs *renderState, src *image.Gray, palette []color.Gray, kernel []diffusion) []uint8 {
 	bounds := src.Bounds()
 	w, h := bounds.Dx(), bounds.Dy()
 
-	vals := make([]float64, w*h)
-	for y := range h {
-		for x, v := range src.Pix[y*src.Stride : y*src.Stride+w] {
-			vals[y*w+x] = float64(v)
+	// Pixel values with the error they have received, for the kernelRows rows
+	// from the current one. Row y uses rows[y%kernelRows].
+	var rows [kernelRows][]float64
+	load := func(y int) {
+		if y >= h {
+			return
 		}
+		row := rows[y%kernelRows]
+		for x, v := range src.Pix[y*src.Stride : y*src.Stride+w] {
+			row[x] = float64(v)
+		}
+	}
+	for y := range rows {
+		rows[y] = make([]float64, w)
+		load(y)
 	}
 
 	out := make([]uint8, w*h)
 	for y := range h {
+		if rs.stoppedAtRow(y) {
+			break
+		}
+		cur := rows[y%kernelRows]
 		o := out[y*w : (y+1)*w]
-		for x := range w {
-			old := vals[y*w+x]
+		for x, old := range cur {
 			i := nearestPalette(old, palette)
 			o[x] = uint8(i)
 			e := old - float64(palette[i].Y)
 			for _, k := range kernel {
 				nx, ny := x+k.dx, y+k.dy
 				if nx >= 0 && nx < w && ny < h {
-					vals[ny*w+nx] += e * k.weight
+					rows[ny%kernelRows][nx] += e * k.weight
 				}
 			}
 		}
+		load(y + kernelRows)
 	}
 	return out
 }
@@ -335,12 +355,15 @@ const colorErrLimit = 64
 // colorIndices quantizes the opaque pixels of src within r to palette
 // indices, with a stride of r's width. Error diffuses per sRGB component and
 // is kept for only kernelRows rows at a time.
-func (q *quantizer) colorIndices(src *image.RGBA, r image.Rectangle, algo Dither) []uint8 {
+func (q *quantizer) colorIndices(rs *renderState, src *image.RGBA, r image.Rectangle, algo Dither) []uint8 {
 	w, h := r.Dx(), r.Dy()
 	out := make([]uint8, w*h)
 	kernel := ditherKernel(algo)
 	if kernel == nil {
 		for y := range h {
+			if rs.stoppedAtRow(y) {
+				break
+			}
 			i := src.PixOffset(r.Min.X, r.Min.Y+y)
 			row := src.Pix[i : i+4*w]
 			o := out[y*w : (y+1)*w]
@@ -360,6 +383,9 @@ func (q *quantizer) colorIndices(src *image.RGBA, r image.Rectangle, algo Dither
 		errs[i] = make([]float64, 3*(w+2*pad))
 	}
 	for y := range h {
+		if rs.stoppedAtRow(y) {
+			break
+		}
 		cur := errs[y%kernelRows]
 		i := src.PixOffset(r.Min.X, r.Min.Y+y)
 		row := src.Pix[i : i+4*w]
@@ -398,7 +424,7 @@ func (q *quantizer) colorIndices(src *image.RGBA, r image.Rectangle, algo Dither
 // ditherRGBA dithers the region r of img to the palette in place. Each pixel
 // is dithered on its own (unpremultiplied) color and keeps its alpha, so a
 // translucent image still blends with what is drawn beneath it.
-func (q *quantizer) ditherRGBA(img *image.RGBA, r image.Rectangle, algo Dither) {
+func (q *quantizer) ditherRGBA(rs *renderState, img *image.RGBA, r image.Rectangle, algo Dither) {
 	r = r.Intersect(img.Bounds())
 	if r.Empty() {
 		return
@@ -421,7 +447,7 @@ func (q *quantizer) ditherRGBA(img *image.RGBA, r image.Rectangle, algo Dither) 
 				dst[x] = uint8(min((lum*255+a/2)/a, 255))
 			}
 		}
-		idx = q.grayIndices(gray, algo)
+		idx = q.grayIndices(rs, gray, algo)
 	} else {
 		straight := image.NewRGBA(image.Rect(0, 0, r.Dx(), r.Dy()))
 		for y := range r.Dy() {
@@ -442,7 +468,7 @@ func (q *quantizer) ditherRGBA(img *image.RGBA, r image.Rectangle, algo Dither) 
 				d[3] = 255
 			}
 		}
-		idx = q.colorIndices(straight, straight.Bounds(), algo)
+		idx = q.colorIndices(rs, straight, straight.Bounds(), algo)
 	}
 	w := r.Dx()
 	for y := range r.Dy() {

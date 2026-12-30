@@ -120,7 +120,8 @@ func (e Enum[T]) String(v T) (string, error) {
 
 var (
 	Align = NewEnum("alignment", demy.AlignStart,
-		demy.AlignStart, "start", demy.AlignCenter, "center", demy.AlignEnd, "end")
+		demy.AlignStart, "start", demy.AlignCenter, "center", demy.AlignEnd, "end",
+		demy.AlignBaseline, "baseline")
 	ZAlign = NewEnum("z-alignment", demy.ZAlignTopLeading,
 		demy.ZAlignTopLeading, "top-leading", demy.ZAlignTop, "top",
 		demy.ZAlignTopTrailing, "top-trailing", demy.ZAlignLeading, "leading",

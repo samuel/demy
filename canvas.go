@@ -284,9 +284,12 @@ func (c *Canvas) Render(ctx context.Context, root Node, mode ColorMode, algo ...
 	case RGBA:
 		out = rgba
 	case Grayscale:
-		out = toGray(rgba)
+		out = toGray(rs, rgba)
 	default:
-		out = q.paletted(rgba, algorithm)
+		out = q.paletted(rs, rgba, algorithm)
+	}
+	if rs.stopped() {
+		return nil, rs.stopErr()
 	}
 	applyBlits(out, blits, q)
 	return out, nil

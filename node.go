@@ -24,8 +24,9 @@ const (
 	dirHorizontal
 )
 
-// nodeSize holds a measured width and height in pixels.
-type nodeSize struct{ w, h float64 }
+// nodeSize holds a measured width and height in pixels, and the distance from
+// the top to the first line of text's baseline (0 if there is none).
+type nodeSize struct{ w, h, baseline float64 }
 
 // nodeRect holds a node's assigned bounds in pixels.
 type nodeRect struct{ x, y, w, h float64 }
@@ -47,6 +48,10 @@ func (s *renderState) stopped() bool {
 	}
 	return s.err != nil
 }
+
+// stoppedAtRow is stopped for loops over pixel rows. It checks the context only
+// every few rows.
+func (s *renderState) stoppedAtRow(y int) bool { return y%16 == 0 && s.stopped() }
 
 // stopErr returns the error for a stopped render.
 func (s *renderState) stopErr() error {
@@ -177,9 +182,130 @@ func (c *childSizes) layout(i int, child node, bounds nodeRect) {
 	child.layout(bounds)
 }
 
+// firstBaseline returns the baseline of the first child that has one, or 0.
+func (c *childSizes) firstBaseline() float64 {
+	for _, s := range c.sizes {
+		if s.baseline > 0 {
+			return s.baseline
+		}
+	}
+	return 0
+}
+
 // clone returns a copy that can be modified without changing remembered state.
 func (c childSizes) clone() childSizes {
 	return childSizes{mctx: c.mctx, avail: slices.Clone(c.avail), sizes: slices.Clone(c.sizes)}
+}
+
+// stackWeight returns the weight of a stack child that shares the space left
+// by the other children, and whether n is one.
+func stackWeight(n node) (weight float64, ok bool) {
+	switch v := n.(type) {
+	case *spacerNode:
+		return v.weight, true
+	case *weightedNode:
+		return v.weight, true
+	}
+	return 0, false
+}
+
+func hasWeights(children []node) bool {
+	return slices.ContainsFunc(children, func(n node) bool {
+		_, ok := stackWeight(n)
+		return ok
+	})
+}
+
+// fillsWidth reports whether n spans its container's width, even when it was
+// measured without a width limit and so reported a smaller size.
+func fillsWidth(n node) bool {
+	switch v := n.(type) {
+	case *dividerNode:
+		return v.isHorizontal
+	case *hstackNode:
+		return hasWeights(v.children)
+	}
+	return false
+}
+
+// fillsHeight is fillsWidth for height.
+func fillsHeight(n node) bool {
+	switch v := n.(type) {
+	case *dividerNode:
+		return !v.isHorizontal
+	case *vstackNode:
+		return hasWeights(v.children)
+	}
+	return false
+}
+
+// stackLength returns the main-axis size of a stack's content, given each
+// child's. Weighted children and spacers fill the available size. If that is
+// unbounded, the result is the smallest size at which every weighted child's
+// share holds its natural size.
+func stackLength(children []node, avail, gap float64, size func(i int) float64) float64 {
+	var fixed, totalWeight, unit float64
+	for i, child := range children {
+		if i > 0 {
+			fixed += gap
+		}
+		if w, ok := stackWeight(child); !ok {
+			fixed += size(i)
+		} else if w > 0 {
+			totalWeight += w
+			unit = math.Max(unit, size(i)/w)
+		}
+	}
+	switch {
+	case totalWeight == 0:
+		return fixed
+	case isUnbounded(avail):
+		return math.Min(fixed+unit*totalWeight, unbounded)
+	default:
+		return math.Max(fixed, avail)
+	}
+}
+
+// stackUnit returns the main-axis size a stack of the given length gives each
+// unit of weight.
+func stackUnit(children []node, length, gap float64, size func(i int) float64) float64 {
+	var fixed, totalWeight float64
+	for i, child := range children {
+		if i > 0 {
+			fixed += gap
+		}
+		if w, ok := stackWeight(child); ok {
+			totalWeight += w
+		} else {
+			fixed += size(i)
+		}
+	}
+	if totalWeight == 0 {
+		return 0
+	}
+	return math.Max(0, length-fixed) / totalWeight
+}
+
+// widthCap returns the largest width limit at which widths, each reduced to
+// the limit, fit in avail. Widths under the limit are unaffected, so only the
+// widest shrink. It returns unbounded if they already fit.
+func widthCap(widths []float64, avail float64) float64 {
+	var total float64
+	for _, w := range widths {
+		total += w
+	}
+	if total <= avail {
+		return unbounded
+	}
+	sorted := slices.Sorted(slices.Values(widths))
+	for i, w := range sorted {
+		share := math.Max(0, avail) / float64(len(sorted)-i)
+		if w >= share {
+			return share
+		}
+		avail -= w
+	}
+	return unbounded
 }
 
 // node is the interface all layout and widget nodes implement.
@@ -208,22 +334,33 @@ func (n *vstackNode) measure(mctx *measureCtx) nodeSize {
 func (n *vstackNode) measureUncached(mctx *measureCtx) nodeSize {
 	innerW := math.Max(0, mctx.availW-2*n.padding)
 	n.m = newChildSizes(mctx, len(n.children))
-	var totalH, maxW float64
+	var maxW float64
 	for i, child := range n.children {
-		s := n.m.measure(i, child, innerW, unbounded)
-		if i > 0 {
-			totalH += n.gap
-		}
-		switch child.(type) {
-		case *spacerNode, *weightedNode:
-		default:
-			totalH += s.h
-		}
-		if s.w > maxW {
-			maxW = s.w
-		}
+		maxW = math.Max(maxW, n.m.measure(i, child, innerW, unbounded).w)
 	}
-	return nodeSize{w: maxW + 2*n.padding, h: totalH + 2*n.padding}
+	innerH := stackLength(n.children, math.Max(0, mctx.availH-2*n.padding), n.gap, n.childH)
+	return nodeSize{w: maxW + 2*n.padding, h: innerH + 2*n.padding, baseline: n.baseline(innerH)}
+}
+
+func (n *vstackNode) childH(i int) float64 { return n.m.sizes[i].h }
+
+// baseline returns the baseline of the first child that has one, for a stack
+// whose content is innerH tall.
+func (n *vstackNode) baseline(innerH float64) float64 {
+	unitH := stackUnit(n.children, innerH, n.gap, n.childH)
+	y := n.padding
+	for i, child := range n.children {
+		if b := n.m.sizes[i].baseline; b > 0 {
+			return y + b
+		}
+		if w, ok := stackWeight(child); ok {
+			y += unitH * w
+		} else {
+			y += n.childH(i)
+		}
+		y += n.gap
+	}
+	return 0
 }
 
 func (n *vstackNode) layout(bounds nodeRect) {
@@ -233,49 +370,21 @@ func (n *vstackNode) layout(bounds nodeRect) {
 	innerW := math.Max(0, bounds.w-2*n.padding)
 	innerH := math.Max(0, bounds.h-2*n.padding)
 
-	// Compute fixed height and total weight (spacers + weighted nodes share one pool).
-	fixedH := -n.gap // account for no gap before first child
-	totalWeight := 0.0
-	for i, child := range n.children {
-		fixedH += n.gap
-		switch v := child.(type) {
-		case *spacerNode:
-			totalWeight += v.weight
-		case *weightedNode:
-			totalWeight += v.weight
-		default:
-			fixedH += n.m.sizes[i].h
-		}
-	}
-	unitH := 0.0
-	if totalWeight > 0 {
-		unitH = math.Max(0, innerH-fixedH) / totalWeight
-	}
+	unitH := stackUnit(n.children, innerH, n.gap, n.childH)
 
 	y := innerY
 	for i, child := range n.children {
 		if i > 0 {
 			y += n.gap
 		}
-		var childW, childH float64
-		var fillCrossAxis bool
-		switch v := child.(type) {
-		case *spacerNode:
-			childH = unitH * v.weight
-			fillCrossAxis = true
-		case *weightedNode:
-			childH = unitH * v.weight
-			fillCrossAxis = true
-		case *dividerNode:
-			childH = n.m.sizes[i].h
-			fillCrossAxis = true
-		default:
-			childH = n.m.sizes[i].h
-			childW = n.m.sizes[i].w
+		childW, childH := n.m.sizes[i].w, n.childH(i)
+		weight, weighted := stackWeight(child)
+		if weighted {
+			childH = unitH * weight
 		}
 		childX := innerX
 		childLayoutW := innerW
-		if !fillCrossAxis && childW < innerW {
+		if !weighted && !fillsWidth(child) && childW < innerW {
 			switch n.align {
 			case AlignCenter:
 				childX = innerX + (innerW-childW)/2
@@ -283,7 +392,7 @@ func (n *vstackNode) layout(bounds nodeRect) {
 			case AlignEnd:
 				childX = innerX + innerW - childW
 				childLayoutW = childW
-			case AlignStart:
+			case AlignStart, AlignBaseline:
 			}
 		}
 		n.m.layout(i, child, nodeRect{x: childX, y: y, w: childLayoutW, h: childH})
@@ -327,32 +436,27 @@ func (n *hstackNode) measureUncached(mctx *measureCtx) nodeSize {
 		}
 	}
 
-	// Pass 2: limit variable-width children to the stack's width and, if they
-	// overflow the space left after gaps and frameNodes, shrink them
-	// proportionally. Re-measure the ones whose width changed so heights are
-	// correct.
+	// Pass 2: if the children don't fit, limit the widest ones, other than
+	// frames, and re-measure them so their heights are correct.
 	if !isUnbounded(innerW) {
-		totalGaps := math.Max(0, float64(len(n.children)-1)) * n.gap
-		var fixedSizeW, variableSizeW float64
+		avail := innerW - math.Max(0, float64(len(n.children)-1))*n.gap
+		var widths []float64
 		for i, child := range n.children {
 			switch child.(type) {
 			case *spacerNode, *weightedNode:
 			case *frameNode:
-				fixedSizeW += n.m.sizes[i].w
+				avail -= n.childW(i)
 			default:
-				variableSizeW += math.Min(n.m.sizes[i].w, innerW)
+				widths = append(widths, n.childW(i))
 			}
 		}
-		shrinkScale := 1.0
-		if availForVar := innerW - totalGaps - fixedSizeW; variableSizeW > availForVar && variableSizeW > 0 {
-			shrinkScale = math.Max(0, availForVar) / variableSizeW
-		}
+		limit := widthCap(widths, avail)
 		for i, child := range n.children {
 			switch child.(type) {
 			case *spacerNode, *weightedNode, *frameNode:
 			default:
-				if w := math.Min(n.m.sizes[i].w, innerW) * shrinkScale; w != n.m.sizes[i].w {
-					n.m.measure(i, child, w, innerH)
+				if n.childW(i) > limit {
+					n.m.measure(i, child, limit, innerH)
 				}
 			}
 		}
@@ -360,43 +464,100 @@ func (n *hstackNode) measureUncached(mctx *measureCtx) nodeSize {
 
 	// Pass 3: measure weighted children at their share of the remaining width so
 	// their heights count toward the stack's height.
-	var usedW, totalWeight float64
+	unitW := stackUnit(n.children, innerW, n.gap, n.childW)
 	for i, child := range n.children {
-		switch v := child.(type) {
-		case *spacerNode:
-			totalWeight += v.weight
-		case *weightedNode:
-			totalWeight += v.weight
-		default:
-			usedW += n.m.sizes[i].w
-		}
-	}
-	if totalWeight > 0 {
-		totalGaps := math.Max(0, float64(len(n.children)-1)) * n.gap
-		unitW := math.Max(0, innerW-totalGaps-usedW) / totalWeight
-		for i, child := range n.children {
-			if v, ok := child.(*weightedNode); ok {
-				n.m.measure(i, child, unitW*v.weight, innerH)
+		if v, ok := child.(*weightedNode); ok {
+			w := unitW * v.weight
+			if isUnbounded(innerW) {
+				w = unbounded
 			}
+			n.m.measure(i, child, w, innerH)
 		}
 	}
 
-	var totalW, maxH float64
+	size := n.crossSize()
+	size.w = stackLength(n.children, innerW, n.gap, n.childW) + 2*n.padding
+	return size
+}
+
+func (n *hstackNode) childW(i int) float64 { return n.m.sizes[i].w }
+
+// alignsBaseline reports whether child is placed by its baseline. Children
+// that fill the stack's height are not.
+func (n *hstackNode) alignsBaseline(child node) bool {
+	if n.align != AlignBaseline {
+		return false
+	}
+	if v, ok := child.(*weightedNode); ok {
+		child = v.child
+	}
+	_, spacer := child.(*spacerNode)
+	return !spacer && !fillsHeight(child)
+}
+
+// ascent returns the distance from the top of a child to the stack's shared
+// baseline: the child's own baseline, or its bottom edge if it has none.
+func ascent(s nodeSize) float64 {
+	if s.baseline > 0 {
+		return s.baseline
+	}
+	return s.h
+}
+
+// maxAscent returns the position of the shared baseline from the top of the
+// stack's content.
+func (n *hstackNode) maxAscent() float64 {
+	var a float64
 	for i, child := range n.children {
-		s := n.m.sizes[i]
-		if i > 0 {
-			totalW += n.gap
-		}
-		switch child.(type) {
-		case *spacerNode, *weightedNode:
-		default:
-			totalW += s.w
-		}
-		if s.h > maxH {
-			maxH = s.h
+		if n.alignsBaseline(child) {
+			a = math.Max(a, ascent(n.m.sizes[i]))
 		}
 	}
-	return nodeSize{w: totalW + 2*n.padding, h: maxH + 2*n.padding}
+	return a
+}
+
+// crossSize returns the stack's height and baseline.
+func (n *hstackNode) crossSize() nodeSize {
+	base := n.maxAscent()
+	var maxH float64
+	for i, child := range n.children {
+		s := n.m.sizes[i]
+		if n.alignsBaseline(child) {
+			s.h += base - ascent(s)
+		}
+		maxH = math.Max(maxH, s.h)
+	}
+	size := nodeSize{h: maxH + 2*n.padding}
+	for i, child := range n.children {
+		s := n.m.sizes[i]
+		if s.baseline <= 0 {
+			continue
+		}
+		y, _ := n.placeY(child, s, maxH, base)
+		size.baseline = n.padding + y + s.baseline
+		break
+	}
+	return size
+}
+
+// placeY returns the position and height of a child of the given size in a
+// stack whose content is innerH tall, with the shared baseline at base.
+func (n *hstackNode) placeY(child node, s nodeSize, innerH, base float64) (y, h float64) {
+	h = math.Min(s.h, innerH)
+	if n.alignsBaseline(child) {
+		return base - ascent(s), h
+	}
+	if _, ok := stackWeight(child); ok || fillsHeight(child) {
+		return 0, innerH
+	}
+	switch n.align {
+	case AlignCenter:
+		y = (innerH - h) / 2
+	case AlignEnd:
+		y = innerH - h
+	case AlignStart, AlignBaseline:
+	}
+	return y, h
 }
 
 func (n *hstackNode) layout(bounds nodeRect) {
@@ -406,60 +567,21 @@ func (n *hstackNode) layout(bounds nodeRect) {
 	innerW := math.Max(0, bounds.w-2*n.padding)
 	innerH := math.Max(0, bounds.h-2*n.padding)
 
-	fixedW := -n.gap
-	totalWeight := 0.0
-	for i, child := range n.children {
-		fixedW += n.gap
-		switch v := child.(type) {
-		case *spacerNode:
-			totalWeight += v.weight
-		case *weightedNode:
-			totalWeight += v.weight
-		default:
-			fixedW += n.m.sizes[i].w
-		}
-	}
-	unitW := 0.0
-	if totalWeight > 0 {
-		unitW = math.Max(0, innerW-fixedW) / totalWeight
-	}
+	unitW := stackUnit(n.children, innerW, n.gap, n.childW)
+	base := n.maxAscent()
 
 	x := innerX
 	for i, child := range n.children {
 		if i > 0 {
 			x += n.gap
 		}
-		var childW, childH float64
-		var fillCrossAxis bool
-		switch v := child.(type) {
-		case *spacerNode:
-			childW = unitW * v.weight
-			fillCrossAxis = true
-		case *weightedNode:
-			childW = unitW * v.weight
-			fillCrossAxis = true
-		case *dividerNode:
-			childW = n.m.sizes[i].w
-			fillCrossAxis = true
-		default:
-			childW = n.m.sizes[i].w
-			childH = math.Min(n.m.sizes[i].h, innerH)
+		w := n.childW(i)
+		if weight, ok := stackWeight(child); ok {
+			w = unitW * weight
 		}
-		if fillCrossAxis {
-			childH = innerH
-		}
-		childY := innerY
-		if !fillCrossAxis && childH < innerH {
-			switch n.align {
-			case AlignCenter:
-				childY = innerY + (innerH-childH)/2
-			case AlignEnd:
-				childY = innerY + innerH - childH
-			case AlignStart:
-			}
-		}
-		n.m.layout(i, child, nodeRect{x: x, y: childY, w: childW, h: childH})
-		x += childW
+		y, h := n.placeY(child, n.m.sizes[i], innerH, base)
+		n.m.layout(i, child, nodeRect{x: x, y: innerY + y, w: w, h: h})
+		x += w
 	}
 }
 
@@ -483,47 +605,51 @@ func (n *zstackNode) measure(mctx *measureCtx) nodeSize {
 
 func (n *zstackNode) measureUncached(mctx *measureCtx) nodeSize {
 	n.m = newChildSizes(mctx, len(n.children))
-	var maxW, maxH float64
+	var size nodeSize
 	for i, child := range n.children {
 		s := n.m.measure(i, child, mctx.availW, mctx.availH)
-		if s.w > maxW {
-			maxW = s.w
-		}
-		if s.h > maxH {
-			maxH = s.h
+		size.w = math.Max(size.w, s.w)
+		size.h = math.Max(size.h, s.h)
+	}
+	for i, child := range n.children {
+		if s := n.m.sizes[i]; s.baseline > 0 {
+			size.baseline = s.baseline + n.place(child, s, nodeRect{w: size.w, h: size.h}).y
+			break
 		}
 	}
-	return nodeSize{w: maxW, h: maxH}
+	return size
+}
+
+// place returns the bounds of a child of the given size.
+func (n *zstackNode) place(child node, s nodeSize, bounds nodeRect) nodeRect {
+	r := nodeRect{x: bounds.x, y: bounds.y, w: s.w, h: s.h}
+	if fillsWidth(child) {
+		r.w = bounds.w
+	}
+	if fillsHeight(child) {
+		r.h = bounds.h
+	}
+	// Horizontal: align%3 → 0=leading, 1=center, 2=trailing
+	switch int(n.align) % 3 {
+	case 1:
+		r.x += (bounds.w - r.w) / 2
+	case 2:
+		r.x += bounds.w - r.w
+	}
+	// Vertical: align/3 → 0=top, 1=middle, 2=bottom
+	switch int(n.align) / 3 {
+	case 1:
+		r.y += (bounds.h - r.h) / 2
+	case 2:
+		r.y += bounds.h - r.h
+	}
+	return r
 }
 
 func (n *zstackNode) layout(bounds nodeRect) {
 	n.bounds = bounds
 	for i, child := range n.children {
-		s := n.m.sizes[i]
-		if _, ok := child.(*dividerNode); ok {
-			s.w = bounds.w
-		}
-		// Horizontal: align%3 → 0=leading, 1=center, 2=trailing
-		var cx float64
-		switch int(n.align) % 3 {
-		case 1:
-			cx = bounds.x + (bounds.w-s.w)/2
-		case 2:
-			cx = bounds.x + bounds.w - s.w
-		default:
-			cx = bounds.x
-		}
-		// Vertical: align/3 → 0=top, 1=middle, 2=bottom
-		var cy float64
-		switch int(n.align) / 3 {
-		case 1:
-			cy = bounds.y + (bounds.h-s.h)/2
-		case 2:
-			cy = bounds.y + bounds.h - s.h
-		default:
-			cy = bounds.y
-		}
-		n.m.layout(i, child, nodeRect{x: cx, y: cy, w: s.w, h: s.h})
+		n.m.layout(i, child, n.place(child, n.m.sizes[i], bounds))
 	}
 }
 
@@ -562,17 +688,18 @@ func (n *boxNode) measureUncached(mctx *measureCtx) nodeSize {
 	innerW := math.Max(0, mctx.availW-2*n.inset())
 	innerH := math.Max(0, mctx.availH-2*n.inset())
 	n.m = newChildSizes(mctx, len(n.children))
-	var maxW, maxH float64
+	var size nodeSize
 	for i, child := range n.children {
 		s := n.m.measure(i, child, innerW, innerH)
-		if s.w > maxW {
-			maxW = s.w
-		}
-		if s.h > maxH {
-			maxH = s.h
-		}
+		size.w = math.Max(size.w, s.w)
+		size.h = math.Max(size.h, s.h)
 	}
-	return nodeSize{w: maxW + 2*n.inset(), h: maxH + 2*n.inset()}
+	size.w += 2 * n.inset()
+	size.h += 2 * n.inset()
+	if b := n.m.firstBaseline(); b > 0 {
+		size.baseline = n.inset() + b
+	}
+	return size
 }
 
 func (n *boxNode) layout(bounds nodeRect) {
@@ -617,7 +744,11 @@ func (n *frameNode) measure(mctx *measureCtx) nodeSize {
 	for i, child := range n.children {
 		n.m.measure(i, child, n.w, n.h)
 	}
-	return nodeSize{w: n.w, h: n.h}
+	size := nodeSize{w: n.w, h: n.h}
+	if b := n.m.firstBaseline(); b <= n.h { // otherwise the text is clipped
+		size.baseline = b
+	}
+	return size
 }
 
 func (n *frameNode) layout(bounds nodeRect) {
@@ -782,7 +913,11 @@ func (n *textNode) measureUncached(mctx *measureCtx) nodeSize {
 	// Points to logical pixels.
 	size := n.style.Size * mctx.dpmm * 25.4 / 72
 	n.lay = ff.layoutText(n.text, n.style, size, mctx.availW)
-	return nodeSize{w: n.lay.width, h: n.lay.height}
+	s := nodeSize{w: n.lay.width, h: n.lay.height}
+	if len(n.lay.lines) > 0 {
+		s.baseline = n.lay.lines[0].baseline
+	}
+	return s
 }
 
 func (n *textNode) layout(bounds nodeRect) { n.bounds = bounds }
@@ -832,7 +967,7 @@ func (n *textNode) measureBitmap(mctx *measureCtx, ff *FontFamily) nodeSize {
 		width:       float64(widest) * unit,
 		height:      float64(len(lines)) * bitmapLineHeight(bf, n.style) * unit,
 	}
-	return nodeSize{w: n.lay.width, h: n.lay.height}
+	return nodeSize{w: n.lay.width, h: n.lay.height, baseline: float64(bf.ascent) * unit}
 }
 
 // drawBitmap collects glyph blits for text in a bitmap font. Blits are applied
@@ -1109,7 +1244,7 @@ func (n *imageNode) drawDithered(dctx *drawCtx, p *painter, clip image.Rectangle
 		int(math.Round(x+w)),
 		int(math.Round(y+h)),
 	).Intersect(px)
-	dctx.quant.ditherRGBA(scratch, area, n.dither)
+	dctx.quant.ditherRGBA(dctx.rs, scratch, area, n.dither)
 	p.drawImage(scratch, float64(px.Min.X), float64(px.Min.Y), float64(px.Dx()), float64(px.Dy()))
 }
 
@@ -1127,8 +1262,30 @@ func encodeBarcode(v *BarcodeNode) (barcode.Barcode, error) {
 		if err != nil {
 			return nil, fmt.Errorf("demy: encoding QR code: %w", err)
 		}
-		return bc, nil
+		return quietBarcode{bc}, nil
 	}
+}
+
+// quietZone is the light margin a QR code needs on each side for scanners to
+// find it, in modules.
+const quietZone = 4
+
+// quietBarcode is a barcode with its quiet zone. Its bounds start at (0,0),
+// which barcode.Scale requires.
+type quietBarcode struct{ barcode.Barcode }
+
+func (b quietBarcode) Bounds() image.Rectangle {
+	r := b.Barcode.Bounds()
+	return image.Rect(0, 0, r.Dx()+2*quietZone, r.Dy()+2*quietZone)
+}
+
+func (b quietBarcode) At(x, y int) color.Color {
+	r := b.Barcode.Bounds()
+	p := image.Pt(x-quietZone, y-quietZone).Add(r.Min)
+	if !p.In(r) {
+		return color.White
+	}
+	return b.Barcode.At(p.X, p.Y)
 }
 
 func (n *barcodeNode) measure(mctx *measureCtx) nodeSize {
@@ -1229,13 +1386,13 @@ func (n *gridNode) measureUncached(mctx *measureCtx) nodeSize {
 		}
 	}
 
-	// Step 2: limit children in Auto columns to an even share of the width
-	// left after Fixed columns, re-measuring the ones that are wider.
-	shares := n.computeColWidths(availForCols, nil)
+	// Step 2: if the columns don't fit, limit the widest Auto columns and
+	// re-measure the children wider than that. Fr columns count as wider than
+	// any Auto column, so they keep a share.
+	limit := n.autoColLimit(availForCols, cells.sizes)
 	for i, child := range n.children {
-		col := i % n.numCols
-		if n.columns[col].kind == gridTrackAuto && cells.sizes[i].w > shares[col] {
-			cells.measure(i, child, shares[col], unbounded)
+		if n.columns[i%n.numCols].kind == gridTrackAuto && cells.sizes[i].w > limit {
+			cells.measure(i, child, limit, unbounded)
 		}
 	}
 
@@ -1263,7 +1420,19 @@ func (n *gridNode) measureUncached(mctx *measureCtx) nodeSize {
 	for _, h := range rowHeights {
 		totalH += h
 	}
-	return nodeSize{w: totalW + 2*n.padding, h: totalH + 2*n.padding}
+	size := nodeSize{w: totalW + 2*n.padding, h: totalH + 2*n.padding}
+	y := n.padding
+	for row, h := range rowHeights {
+		start := min(row*n.numCols, len(n.children))
+		for _, s := range cells.sizes[start:min(start+n.numCols, len(n.children))] {
+			if s.baseline > 0 {
+				size.baseline = y + s.baseline
+				return size
+			}
+		}
+		y += h + n.rowGap
+	}
+	return size
 }
 
 func (n *gridNode) layout(bounds nodeRect) {
@@ -1337,62 +1506,50 @@ func (n *gridNode) rowTrack(row int) GridTrack {
 	return GridTrack{kind: gridTrackAuto}
 }
 
-// computeColWidths calculates column widths for the given available width.
-// Auto columns use the widest cell in cellSizes; if cellSizes is nil, they get
-// an even share of the space left after fixed columns.
-func (n *gridNode) computeColWidths(availForCols float64, cellSizes []nodeSize) []float64 {
-	widths := make([]float64, n.numCols)
+// colContentWidth returns the width of the widest cell in column c.
+func (n *gridNode) colContentWidth(c int, cellSizes []nodeSize) float64 {
+	var w float64
+	for i := c; i < len(cellSizes); i += n.numCols {
+		w = math.Max(w, cellSizes[i].w)
+	}
+	return w
+}
 
-	var fixedW float64
-	var nonFixedCount int
-	var totalFrWeight float64
-	for _, col := range n.columns {
+// autoColLimit returns the widest an Auto column can be for the columns to fit
+// in availForCols, given the cells' natural sizes.
+func (n *gridNode) autoColLimit(availForCols float64, cellSizes []nodeSize) float64 {
+	widths := make([]float64, 0, n.numCols)
+	for c, col := range n.columns {
 		switch col.kind {
 		case gridTrackFixed:
-			fixedW += col.size
-		case gridTrackAuto, gridTrackFr:
-			nonFixedCount++
-			if col.kind == gridTrackFr {
-				totalFrWeight += col.weight
-			}
+			availForCols -= col.size
+		case gridTrackAuto:
+			widths = append(widths, n.colContentWidth(c, cellSizes))
+		case gridTrackFr:
+			widths = append(widths, unbounded)
 		}
 	}
+	return widthCap(widths, availForCols)
+}
 
+// computeColWidths calculates column widths for the given available width.
+// Auto columns are as wide as their widest cell, and Fr columns share the rest.
+func (n *gridNode) computeColWidths(availForCols float64, cellSizes []nodeSize) []float64 {
+	widths := make([]float64, n.numCols)
+	var usedW, totalFrWeight float64
 	for c, col := range n.columns {
-		if col.kind == gridTrackFixed {
+		switch col.kind {
+		case gridTrackFixed:
 			widths[c] = col.size
+		case gridTrackAuto:
+			widths[c] = n.colContentWidth(c, cellSizes)
+		case gridTrackFr:
+			totalFrWeight += col.weight
 		}
+		usedW += widths[c]
 	}
-
-	var autoFixedW float64 // total width of auto columns
-	for c, col := range n.columns {
-		if col.kind != gridTrackAuto {
-			continue
-		}
-		if cellSizes == nil {
-			remaining := math.Max(0, availForCols-fixedW)
-			if nonFixedCount > 0 {
-				widths[c] = remaining / float64(nonFixedCount)
-			}
-		} else {
-			var maxW float64
-			for row := range n.numRows {
-				idx := row*n.numCols + c
-				if idx < len(cellSizes) {
-					if w := cellSizes[idx].w; w > maxW {
-						maxW = w
-					}
-				}
-			}
-			widths[c] = maxW
-		}
-		autoFixedW += widths[c]
-	}
-	fixedTotal := fixedW + autoFixedW
-
-	// Fr columns share the remaining width.
 	if totalFrWeight > 0 {
-		remaining := math.Max(0, availForCols-fixedTotal)
+		remaining := math.Max(0, availForCols-usedW)
 		for c, col := range n.columns {
 			if col.kind == gridTrackFr {
 				widths[c] = remaining * col.weight / totalFrWeight

@@ -329,16 +329,20 @@ func diffuse(rs *renderState, src *image.Gray, palette []color.Gray, kernel []di
 		if rs.stoppedAtRow(y) {
 			break
 		}
-		cur := rows[y%kernelRows]
+		// ahead[dy] is row y+dy. Past the last row it is a finished row, whose
+		// buffer is not read again.
+		var ahead [kernelRows][]float64
+		for dy := range ahead {
+			ahead[dy] = rows[(y+dy)%kernelRows]
+		}
 		o := out[y*w : (y+1)*w]
-		for x, old := range cur {
+		for x, old := range ahead[0] {
 			i := nearestPalette(old, palette)
 			o[x] = uint8(i)
 			e := old - float64(palette[i].Y)
 			for _, k := range kernel {
-				nx, ny := x+k.dx, y+k.dy
-				if nx >= 0 && nx < w && ny < h {
-					rows[ny%kernelRows][nx] += e * k.weight
+				if row, nx := ahead[k.dy], x+k.dx; nx >= 0 && nx < len(row) {
+					row[nx] += e * k.weight
 				}
 			}
 		}
